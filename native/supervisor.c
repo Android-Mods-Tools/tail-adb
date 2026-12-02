@@ -11,9 +11,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <ifaddrs.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
+#include <linux/seccomp.h>
 #include <limits.h>
 #include <net/if.h>
 #include <poll.h>
@@ -51,6 +55,7 @@
 #define MAX_ALLOWED 32
 #define MAX_VPN_CANDIDATES 8
 #define LOG_TAG "TailAdbSupervisor"
+#define ADBD_PATH "/apex/com.android.adbd/bin/adbd"
 #define BROKER_WARN(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 enum control_type {
@@ -329,13 +334,14 @@ static bool daemon_hash(char *path, char hash[65]) {
 
 struct daemon_check {
   char adbd[65], auth[65];
+  char version[40];
   const char *result;
   const struct tailadb_daemon_profile *profile;
 };
 
 static struct daemon_check check_daemon(void) {
   struct daemon_check check = {.result = "READ_FAILED"};
-  bool daemon_read = daemon_hash("/apex/com.android.adbd/bin/adbd", check.adbd);
+  bool daemon_read = daemon_hash(ADBD_PATH, check.adbd);
   bool auth_read = daemon_hash("/system/lib64/libadbd_auth.so", check.auth);
   if (!daemon_read || !auth_read)
     return check;
@@ -354,14 +360,8 @@ static struct daemon_check check_daemon(void) {
   return check;
 }
 
-static void report_daemon_check(void) {
-  struct daemon_check check = check_daemon();
-  printf("TAILADB\tDAEMON_CHECK\t%s\t%s\t%s\t%s\n", check.result, check.adbd, check.auth,
-         check.profile ? check.profile->label : "");
-}
-
 static int copy_daemon(const char *destination) {
-  const char *source = "/apex/com.android.adbd/bin/adbd";
+  const char *source = ADBD_PATH;
   int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (in < 0)
     return -1;
@@ -550,6 +550,61 @@ static void close_unrelated(int keep1, int keep2) {
     close((int)fd);
   }
   closedir(d);
+}
+
+static bool prepare_adbd_probe(void) {
+  pid_t parent = getppid();
+  close_unrelated(-1, -1);
+  // A version probe never gets a transport, inherited connections, or privileged execution.
+#if defined(__aarch64__)
+  const uint32_t native_arch = AUDIT_ARCH_AARCH64;
+#elif defined(__x86_64__)
+  const uint32_t native_arch = AUDIT_ARCH_X86_64;
+#else
+  return false;
+#endif
+  struct sock_filter instructions[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, native_arch, 0, 6),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 4, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 3, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socketpair, 2, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_io_uring_setup, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+  };
+  struct sock_fprog program = {.len = sizeof(instructions) / sizeof(instructions[0]),
+                               .filter = instructions};
+  return !clearenv() && !setgroups(0, NULL) && !setresgid(2000, 2000, 2000) &&
+         !setresuid(2000, 2000, 2000) && !prctl(PR_SET_PDEATHSIG, SIGKILL) &&
+         getppid() == parent && !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
+         !prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
+}
+
+static void probe_unknown_daemon(struct daemon_check *check) {
+  if (strcmp(check->result, "UNKNOWN_PAIR"))
+    return;
+  char *args[] = {ADBD_PATH, "--version", NULL};
+  char *output = tailadb_capture_prepared(args, 256, 1500, &stopped, prepare_adbd_probe);
+  if (!output) {
+    check->result = errno == ETIMEDOUT ? "PROBE_TIMEOUT" : "PROBE_FAILED";
+    return;
+  }
+  unsigned major, minor, patch;
+  check->result = "PROBE_FAILED";
+  if (sscanf(output, "Android Debug Bridge Daemon version %6u.%6u.%6u", &major, &minor, &patch) == 3) {
+    check->result = "PROBE_OK";
+    snprintf(check->version, sizeof(check->version), "%u.%u.%u", major, minor, patch);
+  }
+  free(output);
+}
+
+static void report_daemon_check(void) {
+  struct daemon_check check = check_daemon();
+  probe_unknown_daemon(&check);
+  printf("TAILADB\tDAEMON_CHECK\t%s\t%s\t%s\t%s\t%s\n", check.result, check.adbd, check.auth,
+         check.profile ? check.profile->label : "", check.version);
 }
 
 static void reap(pid_t child) {
@@ -1208,6 +1263,7 @@ int main(int argc, char **argv) {
   struct daemon_check compatibility = check_daemon();
   const struct tailadb_daemon_profile *daemon_profile = compatibility.profile;
   if (!daemon_profile) {
+    probe_unknown_daemon(&compatibility);
     event("ERROR_COMPAT", compatibility.result);
     return 1;
   }

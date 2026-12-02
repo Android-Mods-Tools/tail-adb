@@ -22,7 +22,10 @@
   <string name="diagnostic_verified">Root available · tested ADB pair detected</string>
   <string name="diagnostic_try_start">Root available · compatible ADB profile detected. Starting the listener will check isolation on this device.</string>
   <string name="diagnostic_read_failed">Root available · one or both ADB binaries could not be read</string>
-  <string name="diagnostic_unknown_pair">Root available · no compatible profile for these ADB binaries</string>
+  <string name="diagnostic_probe_ok">The ADB binary ran in isolation. Connection authentication for this pair is unverified.</string>
+  <string name="diagnostic_probe_timeout">The isolated ADB probe timed out.</string>
+  <string name="diagnostic_probe_failed">The isolated probe could not read the ADB daemon version.</string>
+  <string name="diagnostic_adbd_version">ADB daemon version tested: %1$s</string>
   <string name="diagnostic_abi_mismatch">Root available · this Android version is incompatible with the detected ADB profile</string>
   <string name="diagnostic_failed">Could not run diagnostics through root. Check the app’s root permission.</string>
   <string name="start">Start ADB</string>

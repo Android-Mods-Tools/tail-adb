@@ -29,8 +29,9 @@ static inline int64_t tailadb_now_ms(void) {
 
 // Fixed argv only. Binder inspection must not freeze the supervisor or delay stop indefinitely.
 // Output and lifetime are bounded; no shell expansion or inherited standard input is used.
-static char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
-                             const volatile sig_atomic_t *cancelled) {
+static char *tailadb_capture_prepared(char *const argv[], size_t limit, int timeout_ms,
+                                      const volatile sig_atomic_t *cancelled,
+                                      bool (*prepare)(void)) {
   if ((cancelled && *cancelled) || !limit || timeout_ms <= 0) {
     errno = ECANCELED;
     return NULL;
@@ -69,6 +70,8 @@ static char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
       close(null);
     close(channel[0]);
     close(channel[1]);
+    if (prepare && !prepare())
+      _exit(126);
     execv(argv[0], argv);
     _exit(127);
   }
@@ -134,6 +137,11 @@ static char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
   }
   text[used] = 0;
   return text;
+}
+
+static char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
+                             const volatile sig_atomic_t *cancelled) {
+  return tailadb_capture_prepared(argv, limit, timeout_ms, cancelled, NULL);
 }
 
 #endif

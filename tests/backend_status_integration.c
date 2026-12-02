@@ -58,8 +58,25 @@ static void start_fails(int expected) {
   assert(WIFEXITED(status) && WEXITSTATUS(status) == expected);
 }
 
+static void probe_is_isolated(void) {
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    assert(prepare_adbd_probe());
+    assert(getuid() == 2000 && geteuid() == 2000 && getgid() == 2000 && getegid() == 2000);
+    assert(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1);
+    assert(socket(AF_INET, SOCK_STREAM, 0) == -1 && errno == EPERM);
+    assert(socket(AF_UNIX, SOCK_STREAM, 0) == -1 && errno == EPERM);
+    _exit(0);
+  }
+  int status;
+  assert(waitpid(child, &status, 0) == child);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 int main(void) {
   assert(getuid() == 0);
+  probe_is_isolated();
   // An existing directory could belong to a real backend. Never modify it.
   assert(access(test_directory, F_OK) && errno == ENOENT);
   assert(access("/system/bin/sha256sum", F_OK) && errno == ENOENT);

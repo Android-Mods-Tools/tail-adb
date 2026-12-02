@@ -22,7 +22,10 @@
   <string name="diagnostic_verified">root利用可・動作確認済みのADBの組み合わせです</string>
   <string name="diagnostic_try_start">root利用可・対応するADBの組み合わせです。開始時にこの端末でプロセスの分離を確認します。</string>
   <string name="diagnostic_read_failed">root利用可・ADBファイルの一部または全部を読み取れません</string>
-  <string name="diagnostic_unknown_pair">root利用可・このADBの組み合わせに対応するプロファイルがありません</string>
+  <string name="diagnostic_probe_ok">ADB本体の隔離実行に成功しました。この組み合わせの接続認証は未確認です。</string>
+  <string name="diagnostic_probe_timeout">ADB本体の隔離試験が時間内に終わりませんでした。</string>
+  <string name="diagnostic_probe_failed">ADB本体の隔離試験でバージョンを取得できませんでした。</string>
+  <string name="diagnostic_adbd_version">試験したADB本体のバージョン %1$s</string>
   <string name="diagnostic_abi_mismatch">root利用可・検出したADBプロファイルとAndroidのバージョンが合いません</string>
   <string name="diagnostic_failed">root経由で診断を実行できませんでした。アプリのroot権限を確認してください。</string>
   <string name="start">ADBを開始</string>

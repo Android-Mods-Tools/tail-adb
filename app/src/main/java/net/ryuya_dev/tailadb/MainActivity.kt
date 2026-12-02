@@ -394,7 +394,9 @@ class MainActivity : AppCompatActivity() {
                 "VERIFIED" -> R.string.diagnostic_verified
                 "TRY_START" -> R.string.diagnostic_try_start
                 "READ_FAILED" -> R.string.diagnostic_read_failed
-                "UNKNOWN_PAIR" -> R.string.diagnostic_unknown_pair
+                "PROBE_OK" -> R.string.diagnostic_probe_ok
+                "PROBE_TIMEOUT" -> R.string.diagnostic_probe_timeout
+                "PROBE_FAILED" -> R.string.diagnostic_probe_failed
                 "ABI_MISMATCH" -> R.string.diagnostic_abi_mismatch
                 "ERROR_ROOT", "FAILED" -> R.string.diagnostic_failed
                 else -> R.string.diagnostic_unchecked
@@ -414,6 +416,9 @@ class MainActivity : AppCompatActivity() {
             listOfNotNull(
                 getString(R.string.diagnostic_system, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT),
                 prefs.getString("diagnostic_profile", "")?.takeIf(String::isNotEmpty),
+                prefs.getString("diagnostic_adbd_version", null)?.let {
+                    getString(R.string.diagnostic_adbd_version, it)
+                },
                 prefs.getString("diagnostic_hash_adbd", null)?.let { "adbd SHA-256\n$it" },
                 prefs.getString("diagnostic_hash_auth", null)?.let { "libadbd_auth.so SHA-256\n$it" },
             ).joinToString("\n\n")

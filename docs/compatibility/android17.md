@@ -62,6 +62,8 @@ python3 tools/check-auth-abi.py \
 
 「診断」タブではroot経由でファイルを読み、ADBの組み合わせ、選択ユーザーのTailscale接続、待受の状態を確認できます。診断操作は待受を再起動しません。
 
+認証ライブラリとの組み合わせが未知の場合は、開始時と診断時に `adbd --version` を試します。試験プロセスをUID/GID 2000へ落とし、ソケット作成を禁止した上で、結果を1.5秒で打ち切ります。バージョン取得は実行可能かどうかを確認する試験です。外部接続には、引き続き対応する認証プロファイルと待受開始時のプロセス分離の検査が必要です。[AOSPのADB起動処理](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/main.cpp)
+
 ```sh
 python3 tools/test-native.py
 ./gradlew :app:lintRelease :app:assembleRelease

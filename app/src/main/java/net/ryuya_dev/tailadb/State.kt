@@ -71,24 +71,28 @@ object State {
     fun setDiagnosticState(context: Context, state: String) {
         prefs(context)!!.edit().putString("diagnostic_state", state)
             .remove("diagnostic_hash_adbd").remove("diagnostic_hash_auth")
-            .remove("diagnostic_profile").apply()
+            .remove("diagnostic_profile").remove("diagnostic_adbd_version").apply()
         context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
     }
 
     fun setDaemonCheck(context: Context, detail: String) {
-        val values = detail.split('\t', limit = 4)
-        if (values.size != 4 || values[0] !in daemonCheckResults) return
+        val values = detail.split('\t', limit = 5)
+        if (values.size != 5 || values[0] !in daemonCheckResults) return
         val hash = Regex("[0-9a-f]{64}")
         prefs(context)!!.edit().putString("diagnostic_state", values[0])
             .putString("diagnostic_hash_adbd", values[1].takeIf(hash::matches))
             .putString("diagnostic_hash_auth", values[2].takeIf(hash::matches))
             .putString("diagnostic_profile", values[3].take(120))
+            .putString("diagnostic_adbd_version", values[4].takeIf {
+                it.matches(Regex("[0-9]{1,10}\\.[0-9]{1,10}\\.[0-9]{1,10}"))
+            })
             .apply()
         context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
     }
 
     private val daemonCheckResults =
-        setOf("VERIFIED", "TRY_START", "READ_FAILED", "UNKNOWN_PAIR", "ABI_MISMATCH")
+        setOf("VERIFIED", "TRY_START", "READ_FAILED", "ABI_MISMATCH", "PROBE_OK",
+            "PROBE_TIMEOUT", "PROBE_FAILED")
 
     @JvmStatic
     fun label(state: String?): Int {
