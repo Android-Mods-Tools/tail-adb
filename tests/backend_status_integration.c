@@ -73,7 +73,7 @@ int main(void) {
   // The real startup path must persist compatibility failure after owning lock.
   start_fails(1);
   read_status(output, sizeof(output));
-  assert(!strcmp(output, "TAILADB\tERROR_COMPAT\t\n"));
+  assert(!strcmp(output, "TAILADB\tERROR_COMPAT\tREAD_FAILED\n"));
 
   record("status", "TAILADB\tWAITING_TAILSCALE\t0\n");
   record("peer", "TAILADB\tPEER\t100.64.0.11\t1\n");

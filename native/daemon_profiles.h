@@ -19,10 +19,6 @@ struct tailadb_daemon_profile {
 #include "profiles/android17_legacy_adbd.h"
 #include "profiles/android17_mainline_373041180.h"
 
-#ifndef TAILADB_ANDROID17_VALIDATION
-#define TAILADB_ANDROID17_VALIDATION 0
-#endif
-
 static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const char *adbd,
                                                                           const char *auth) {
   if (!adbd || !auth)
@@ -32,18 +28,16 @@ static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const 
                                                      &tailadb_android17_mainline_373041180};
   for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
     const struct tailadb_daemon_profile *profile = profiles[i];
-    bool permitted =
-        profile->verified ||
-        (TAILADB_ANDROID17_VALIDATION &&
-         (profile == &tailadb_android17 || profile == &tailadb_android17_mainline_373041180));
-    if (permitted && !strcmp(adbd, profile->adbd_sha256) && !strcmp(auth, profile->auth_sha256))
+    if (!strcmp(adbd, profile->adbd_sha256) && !strcmp(auth, profile->auth_sha256))
       return profile;
   }
   return NULL;
 }
 
-static inline bool tailadb_daemon_supported(const char *adbd, const char *auth) {
-  return tailadb_daemon_profile(adbd, auth) != NULL;
+static inline bool tailadb_daemon_sdk_supported(const struct tailadb_daemon_profile *profile,
+                                                int sdk) {
+  // The 17 ABI profiles are built against the Android 17 auth call paths.
+  return profile && (strcmp(profile->policy_abi, "android17") || sdk == 37);
 }
 
 #endif

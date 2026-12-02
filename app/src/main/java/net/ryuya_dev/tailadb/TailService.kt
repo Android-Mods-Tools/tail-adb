@@ -28,21 +28,23 @@ class TailService : Service() {
         val stop: Boolean = "STOP" == action
         val restart: Boolean = "RESTART" == action
         val verify: Boolean = "VERIFY_NETWORK" == action
-        if (!verify) State.set(this, if (stop || restart) "STOPPING" else "STARTING", "")
+        val diagnose = "DIAGNOSE" == action
+        if (diagnose) State.setDiagnosticState(this, "CHECKING")
+        if (!verify && !diagnose) State.set(this, if (stop || restart) "STOPPING" else "STARTING", "")
         work!!.execute(
             Runnable {
                 try {
-                    if (verify) {
+                    if (verify || diagnose) {
                         val helper: String =
                             getApplicationInfo().nativeLibraryDir + "/libtailadb_exec.so"
                         val selectedUser =
                             getSharedPreferences("settings", Context.MODE_PRIVATE)
                                 .getInt("tailscale_user", android.os.Process.myUid() / 100000)
-                        val command: String =
-                            "exec " + TailService.quote(helper) + " --network-check " + selectedUser
+                        val operation = if (diagnose) "--diagnose" else "--network-check"
+                        val command = "exec ${TailService.quote(helper)} $operation $selectedUser"
                         val process =
                             ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-                        TailService.await(this, process, 8)
+                        TailService.await(this, process, if (diagnose) 12 else 8, diagnose)
                     } else if (restart) {
                         runBackendCommand(this, true)
                         Thread.sleep(300)
@@ -51,10 +53,13 @@ class TailService : Service() {
                     } else {
                         runBackendCommand(this, stop)
                     }
-                    Thread.sleep(300)
-                    TailService.refreshState(this)
+                    if (!diagnose) {
+                        Thread.sleep(300)
+                        TailService.refreshState(this)
+                    }
                 } catch (error: Throwable) {
-                    State.set(this, "ERROR_PROCESS", error.javaClass.getSimpleName())
+                    if (diagnose) State.setDiagnosticState(this, "FAILED")
+                    else State.set(this, "ERROR_PROCESS", error.javaClass.getSimpleName())
                 } finally {
                     TailService.running = false
                     sendBroadcast(Intent(State.ACTION).setPackage(getPackageName()))
@@ -159,6 +164,7 @@ class TailService : Service() {
             context: Context?,
             process: java.lang.Process,
             timeoutSeconds: Long,
+            diagnose: Boolean = false,
         ) {
             val reader =
                 Executors.newSingleThreadExecutor(
@@ -168,7 +174,7 @@ class TailService : Service() {
                         thread
                     },
                 )
-            val parsed = reader.submit<Boolean?>(Callable { TailService.parse(context, process) })
+            val parsed = reader.submit<Boolean?>(Callable { TailService.parse(context, process, diagnose) })
             try {
                 // Reading stdout first used to bypass waitFor's timeout when a root/Binder command
                 // hung.
@@ -186,7 +192,7 @@ class TailService : Service() {
 
         @JvmStatic
         @Throws(IOException::class)
-        private fun parse(context: Context?, process: java.lang.Process): Boolean {
+        private fun parse(context: Context?, process: java.lang.Process, diagnose: Boolean): Boolean {
             var nativeError: Boolean = false
             BufferedReader(InputStreamReader(process.getInputStream())).use { reader ->
                 var line: String?
@@ -197,6 +203,11 @@ class TailService : Service() {
                     nativeError = nativeError or fields[1].startsWith("ERROR_")
                     if (fields[1] == "NETWORK_CHECK") {
                         State.setNetworkCheck(context!!, if (fields.size > 2) fields[2] else "")
+                    } else if (diagnose) {
+                        if (fields[1] == "DAEMON_CHECK" && fields.size > 2)
+                            State.setDaemonCheck(context!!, fields[2])
+                        else if (fields[1].startsWith("ERROR_"))
+                            State.setDiagnosticState(context!!, fields[1])
                     } else if (fields[1] == "PEER") {
                         val peer: Array<String?>? =
                             if (fields.size > 2)

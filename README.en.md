@@ -32,7 +32,7 @@ Automatic startup after device boot can be switched on or off in settings. The d
 
 ## Requirements
 
-Physical-device validation covers Galaxy S26 Ultra `SM-S948Q` on Android 17 / One UI 9 (`CP2A.260605.016.S948QOPU1BZI9`, with verified Mainline ADB versions). Startup is refused if the OS `adbd` and authentication library do not match a verified binary pair.
+Physical-device validation covers Galaxy S26 Ultra `SM-S948Q` on Android 17 / One UI 9 (`CP2A.260605.016.S948QOPU1BZI9`, with supported Mainline ADB versions). Version 0.2.15 also attempts startup with the factory ADB pair from that ROM.
 
 You need:
 
@@ -55,7 +55,7 @@ Root permission is requested automatically on first launch. If denied, the app s
 
 ## Usage
 
-The Tailscale-only connection method works on Android 16 and 17. Tail ADB accepts verified daemon and authentication-library combinations. See [compatibility status (Japanese)](docs/compatibility/android17.md).
+The Tailscale-only connection method works on Android 16 and 17. The Diagnostics tab shows the active ADB binaries, root access, the selected Tailscale connection, and the reason for a listener failure. See [compatibility status (Japanese)](docs/compatibility/android17.md).
 
 1. Connect the device and PC to Tailscale.
 2. Open Tail ADB. If necessary, select the Android user running Tailscale in settings.

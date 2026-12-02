@@ -315,26 +315,49 @@ static enum vpn_result vpn_info(struct vpn *out, unsigned user_id, struct vpn_sc
   return VPN_READY;
 }
 
-static const struct tailadb_daemon_profile *supported_daemon(void) {
-  FILE *f = popen("/system/bin/sha256sum /apex/com.android.adbd/bin/adbd "
-                  "/system/lib64/libadbd_auth.so",
-                  "r");
-  if (!f)
-    return NULL;
-  char adbd[65] = {0}, auth[65] = {0}, path[PATH_MAX] = {0};
-  bool good = fscanf(f, "%64s %1023s", adbd, path) == 2 &&
-              !strcmp(path, "/apex/com.android.adbd/bin/adbd") &&
-              fscanf(f, "%64s %1023s", auth, path) == 2 &&
-              !strcmp(path, "/system/lib64/libadbd_auth.so");
-  const struct tailadb_daemon_profile *profile =
-      pclose(f) == 0 && good ? tailadb_daemon_profile(adbd, auth) : NULL;
+static bool daemon_hash(char *path, char hash[65]) {
+  char *args[] = {"/system/bin/sha256sum", path, NULL};
+  char *output = tailadb_capture(args, 1024, 2000, &stopped);
+  if (!output)
+    return false;
+  bool valid = strspn(output, "0123456789abcdef") == 64 && output[64] == ' ';
+  if (valid)
+    memcpy(hash, output, 64);
+  free(output);
+  return valid;
+}
+
+struct daemon_check {
+  char adbd[65], auth[65];
+  const char *result;
+  const struct tailadb_daemon_profile *profile;
+};
+
+static struct daemon_check check_daemon(void) {
+  struct daemon_check check = {.result = "READ_FAILED"};
+  bool daemon_read = daemon_hash("/apex/com.android.adbd/bin/adbd", check.adbd);
+  bool auth_read = daemon_hash("/system/lib64/libadbd_auth.so", check.auth);
+  if (!daemon_read || !auth_read)
+    return check;
+  const struct tailadb_daemon_profile *profile = tailadb_daemon_profile(check.adbd, check.auth);
+  check.result = "UNKNOWN_PAIR";
+  if (!profile)
+    return check;
 #if defined(__ANDROID__)
-  // This daemon also imports an optional API-38 auth function. The reviewed
-  // API-37 path never calls it; do not assume that remains true on a newer OS.
-  if (profile == &tailadb_android17_mainline_373041180 && android_get_device_api_level() != 37)
-    return NULL;
+  if (!tailadb_daemon_sdk_supported(profile, android_get_device_api_level())) {
+    check.result = "ABI_MISMATCH";
+    return check;
+  }
 #endif
-  return profile;
+  check.profile = profile;
+  check.result = profile->verified ? "VERIFIED" : "TRY_START";
+  return check;
+}
+
+static void report_daemon_check(void) {
+  struct daemon_check check = check_daemon();
+  printf("TAILADB\tDAEMON_CHECK\t%s\t%s\t%s\t%s\n", check.result, check.adbd, check.auth,
+         check.profile ? check.profile->label : "");
 }
 
 static int copy_daemon(const char *destination) {
@@ -1080,13 +1103,15 @@ int main(int argc, char **argv) {
     return status_backend(argv[2]);
   if (argc == 3 && !strcmp(argv[1], "--stop"))
     return stop_backend(argv[2]);
-  if (argc == 3 && !strcmp(argv[1], "--network-check")) {
+  if (argc == 3 && (!strcmp(argv[1], "--network-check") || !strcmp(argv[1], "--diagnose"))) {
     char *end = NULL;
     long user = strtol(argv[2], &end, 10);
     if (!*argv[2] || *end || user < 0 || user > 21474) {
       event("ERROR_ARGUMENT", "");
       return 2;
     }
+    if (!strcmp(argv[1], "--diagnose"))
+      report_daemon_check();
     struct vpn current = {0};
     struct vpn_scan scan = {0};
     enum vpn_result result = vpn_info(&current, (unsigned)user, &scan);
@@ -1180,9 +1205,10 @@ int main(int argc, char **argv) {
     return 3;
   }
   event("STARTING", "");
-  const struct tailadb_daemon_profile *daemon_profile = supported_daemon();
+  struct daemon_check compatibility = check_daemon();
+  const struct tailadb_daemon_profile *daemon_profile = compatibility.profile;
   if (!daemon_profile) {
-    event("ERROR_COMPAT", "");
+    event("ERROR_COMPAT", compatibility.result);
     return 1;
   }
   char binary[400];

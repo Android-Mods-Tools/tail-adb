@@ -86,6 +86,10 @@ class MainActivity : AppCompatActivity() {
     private var port: TextInputEditText? = null
     private var connectScroll: NestedScrollView? = null
     private var settingsScroll: NestedScrollView? = null
+    private lateinit var diagnosticsScroll: NestedScrollView
+    private lateinit var diagnosticSummary: MaterialTextView
+    private lateinit var diagnosticBinary: MaterialTextView
+    private lateinit var runDiagnostics: MaterialButton
     private var registered: Boolean = false
     private var renderingAccess: Boolean = false
     private var statusRefresh: StatusRefreshLoop? = null
@@ -122,18 +126,23 @@ class MainActivity : AppCompatActivity() {
         root!!.addView(content, LayoutParams(-1, 0, 1f))
         connectScroll = scroll()
         settingsScroll = scroll()
+        diagnosticsScroll = scroll()
         connection = column()
         settings = column()
         connectScroll!!.addView(requireNotNull(connection))
         settingsScroll!!.addView(requireNotNull(settings))
         content.addView(connectScroll)
         content.addView(settingsScroll)
+        content.addView(diagnosticsScroll)
         settingsScroll!!.setVisibility(View.GONE)
+        diagnosticsScroll.visibility = View.GONE
         buildConnection()
         buildSettings()
+        buildDiagnostics()
         val nav = BottomNavigationView(this)
         nav.getMenu().add(0, 1, 0, R.string.connection).setIcon(R.drawable.ic_terminal)
         nav.getMenu().add(0, 2, 1, R.string.settings).setIcon(R.drawable.ic_shield)
+        nav.getMenu().add(0, 3, 2, R.string.diagnostics).setIcon(R.drawable.ic_terminal)
         root!!.addView(nav, LayoutParams(-1, -2))
         nav.setOnItemSelectedListener(
             OnItemSelectedListener { item: MenuItem? ->
@@ -143,6 +152,7 @@ class MainActivity : AppCompatActivity() {
                 settingsScroll!!.setVisibility(
                     if (item!!.getItemId() == 2) View.VISIBLE else View.GONE,
                 )
+                diagnosticsScroll.visibility = if (item.itemId == 3) View.VISIBLE else View.GONE
                 true
             },
         )
@@ -358,6 +368,55 @@ class MainActivity : AppCompatActivity() {
             LayoutParams(-1, dp(56)),
         )
         settings!!.addView(text(getString(R.string.version, BuildConfig.VERSION_NAME), 14))
+    }
+
+    private fun buildDiagnostics() {
+        val content = column()
+        diagnosticsScroll.addView(content)
+        val panel = card(content)
+        panel.addView(text(getString(R.string.diagnostic_description), 16))
+        runDiagnostics = button(R.string.diagnostic_run, Runnable {
+            startService(Intent(this, TailService::class.java).setAction("DIAGNOSE"))
+        })
+        panel.addView(runDiagnostics, LayoutParams(-1, dp(56)))
+        diagnosticSummary = text("", 16)
+        panel.addView(diagnosticSummary)
+        diagnosticBinary = text("", 14)
+        diagnosticBinary.setTextIsSelectable(true)
+        card(content).addView(diagnosticBinary)
+    }
+
+    private fun renderDiagnostics(code: String, detail: String, networkLabel: Int) {
+        val prefs = State.prefs(this)!!
+        val diagnosticResult =
+            when (prefs.getString("diagnostic_state", "")) {
+                "CHECKING" -> R.string.diagnostic_checking
+                "VERIFIED" -> R.string.diagnostic_verified
+                "TRY_START" -> R.string.diagnostic_try_start
+                "READ_FAILED" -> R.string.diagnostic_read_failed
+                "UNKNOWN_PAIR" -> R.string.diagnostic_unknown_pair
+                "ABI_MISMATCH" -> R.string.diagnostic_abi_mismatch
+                "ERROR_ROOT", "FAILED" -> R.string.diagnostic_failed
+                else -> R.string.diagnostic_unchecked
+            }
+        runDiagnostics.isEnabled = !TailService.running
+        val lastError = detail.takeIf {
+            code.startsWith("ERROR_") && it.matches(Regex("[a-zA-Z0-9_]{1,64}"))
+        }
+        diagnosticSummary.text =
+            listOfNotNull(
+                getString(R.string.diagnostic_backend, getString(State.label(code))),
+                lastError,
+                getString(networkLabel),
+                getString(diagnosticResult),
+            ).joinToString("\n")
+        diagnosticBinary.text =
+            listOfNotNull(
+                getString(R.string.diagnostic_system, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT),
+                prefs.getString("diagnostic_profile", "")?.takeIf(String::isNotEmpty),
+                prefs.getString("diagnostic_hash_adbd", null)?.let { "adbd SHA-256\n$it" },
+                prefs.getString("diagnostic_hash_auth", null)?.let { "libadbd_auth.so SHA-256\n$it" },
+            ).joinToString("\n\n")
     }
 
     private fun requestRoot() {
@@ -718,6 +777,7 @@ class MainActivity : AppCompatActivity() {
         networkUser!!.setText(
             getString(R.string.network_user_status, userLabel(selectedUser), getString(checkLabel)),
         )
+        renderDiagnostics(code, detail, checkLabel)
         verifyNetwork!!.setEnabled(!TailService.running)
         val host: String? = detail!!.split("\t".toRegex()).toTypedArray()[0]
         endpoint!!.setText(if (active) "adb connect " + host else "—")

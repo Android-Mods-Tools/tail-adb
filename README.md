@@ -32,7 +32,7 @@ Tail ADBは、root化したAndroid端末にTailscale経由だけで接続でき�
 
 ## 対応環境
 
-実機で確認した環境はGalaxy S26 Ultra `SM-S948Q`のAndroid 17 / One UI 9（`CP2A.260605.016.S948QOPU1BZI9`、検証済みMainline ADB搭載）です。OS内の`adbd`と認証ライブラリが検証済みバイナリと一致しない場合は、安全のため開始しません。
+実機で確認した環境はGalaxy S26 Ultra `SM-S948Q`のAndroid 17 / One UI 9（`CP2A.260605.016.S948QOPU1BZI9`、対応するMainline ADB搭載）です。0.2.15以降は、同じROMに付属するADB本体でも起動時の互換性確認に進みます。
 
 必要なもの：
 
@@ -55,7 +55,7 @@ adb install -r TailAdb-VERSION-release.apk
 
 ## 使い方
 
-Android 16・17でTailscale専用の接続方式を使えます。動作確認したADB本体と認証ライブラリの組み合わせだけを許可します。[対応状況](docs/compatibility/android17.md)
+Android 16・17でTailscale専用の接続方式を使えます。「診断」タブでADB本体と認証ライブラリ、root、選択中のTailscale接続、待受の失敗理由を確認できます。[対応状況](docs/compatibility/android17.md)
 
 1. 端末とPCをTailscaleへ接続します。
 2. Tail ADBを開き、必要なら設定からTailscaleを動かしているAndroidユーザーを選びます。

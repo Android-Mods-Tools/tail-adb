@@ -20,25 +20,23 @@ def main():
             "session_wait",
             "package_uids",
         ):
-            for validation in (0, 1) if name == "daemon_profiles" else (0,):
-                output = Path(folder) / f"{name}-{validation}"
-                subprocess.run(
-                    [
-                        compiler,
-                        "-std=c11",
-                        "-Wall",
-                        "-Wextra",
-                        "-Werror",
-                        "-fsanitize=address,undefined",
-                        "-pthread",
-                        f"-DTAILADB_ANDROID17_VALIDATION={validation}",
-                        str(root / "tests" / f"{name}_test.c"),
-                        "-o",
-                        str(output),
-                    ],
-                    check=True,
-                )
-                subprocess.run([str(output)], check=True)
+            output = Path(folder) / name
+            subprocess.run(
+                [
+                    compiler,
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsanitize=address,undefined",
+                    "-pthread",
+                    str(root / "tests" / f"{name}_test.c"),
+                    "-o",
+                    str(output),
+                ],
+                check=True,
+            )
+            subprocess.run([str(output)], check=True)
 
 
 if __name__ == "__main__":

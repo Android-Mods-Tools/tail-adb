@@ -12,6 +12,19 @@
   <string name="app_name">Tail ADB</string>
   <string name="connection">接続</string>
   <string name="settings">設定</string>
+  <string name="diagnostics">診断</string>
+  <string name="diagnostic_description">root権限、使用中のADBファイル、選択したユーザーのTailscale接続を調べます。待受を再起動せずに確認できます。</string>
+  <string name="diagnostic_run">診断を実行</string>
+  <string name="diagnostic_backend">待受：%1$s</string>
+  <string name="diagnostic_system">%1$s・Android API %2$d</string>
+  <string name="diagnostic_unchecked">ADBファイルは未診断です</string>
+  <string name="diagnostic_checking">ADBファイルとTailscaleを確認中…</string>
+  <string name="diagnostic_verified">root利用可・動作確認済みのADBの組み合わせです</string>
+  <string name="diagnostic_try_start">root利用可・対応するADBの組み合わせです。開始時にこの端末でプロセスの分離を確認します。</string>
+  <string name="diagnostic_read_failed">root利用可・ADBファイルの一部または全部を読み取れません</string>
+  <string name="diagnostic_unknown_pair">root利用可・このADBの組み合わせに対応するプロファイルがありません</string>
+  <string name="diagnostic_abi_mismatch">root利用可・検出したADBプロファイルとAndroidのバージョンが合いません</string>
+  <string name="diagnostic_failed">root経由で診断を実行できませんでした。アプリのroot権限を確認してください。</string>
   <string name="start">ADBを開始</string>
   <string name="stop">停止</string>
   <string name="port">ポート</string>
@@ -22,7 +35,7 @@
   <string name="instructions">この端末のTailscaleを接続してからADBを開始し、パソコンで下のコマンドを実行します。新しいホストは、ここでshell接続を許可するまで未承認のままです。</string>
   <string name="scope">このアプリの待受は、確認済みのTailscale VPNのインターフェースとIPだけに限定します。Androidのワイヤレスデバッグ設定と既存のADB待受は変更しません。</string>
   <string name="root_hint">独立したADBプロセスの開始にrootが必要です。アプリを開いた際に自動で権限を要求します。</string>
-  <string name="compatibility">SM-S948Qで確認したAndroid 16・17のADB本体と認証ライブラリ、および再昇格防止に対応するKernelSUが必要です。未対応の組み合わせでは開始しません。</string>
+  <string name="compatibility">対応するAndroid 16・17のADB本体と認証ライブラリ、および再昇格防止に対応するKernelSUが必要です。</string>
   <string name="isolation">ADB shell内のネットワーク操作は隔離したネットワーク空間で動作します。通常のアプリの通信は変わりません。Android標準のワイヤレスデバッグは独立してオフにできます。</string>
   <string name="licenses">ライセンス</string>
   <string name="language">アプリの言語</string>
@@ -65,7 +78,7 @@
   <string name="state_network_inspection">Tailscale VPNの確認を完了できませんでした</string>
   <string name="state_retrying">ADBを起動し直しています</string>
   <string name="state_root">root権限を許可してください</string>
-  <string name="state_compat">このADB本体と認証ライブラリの組み合わせは未対応です</string>
+  <string name="state_compat">ADBの互換性確認に失敗しました。診断タブで詳細を確認できます</string>
   <string name="state_isolation">安全な隔離処理を開始できませんでした</string>
   <string name="state_bind">Tailscaleのポートを開けませんでした</string>
   <string name="state_crashes">ADBの異常終了が続いたため停止しました</string>

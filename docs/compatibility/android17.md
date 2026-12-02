@@ -4,7 +4,7 @@
 
 Tailscale専用の接続をAndroid 17へ対応させます。通常のワイヤレスデバッグ用のQRペアリングやLAN内の自動検出は追加しません。Android 16の認証、許可済みホスト、shell/rootの分離、既存設定を維持します。
 
-17向けの認証互換処理と状態表示の修正を実装しました。2026-10-20にSM-S948Qの実機で、稼働中のMainline ADB本体と17の認証ライブラリの組み合わせを検証しています。この完全一致ペアを通常版で許可します。ROM内のfactory ADB本体は別の候補として残し、実機未検証のため検証用ビルドだけで許可します。
+2026-10-20にSM-S948Qの実機で、稼働中のMainline ADB本体と17の認証ライブラリの組み合わせを検証しました。0.2.15からは、静的照合済みの BZI9 factory ペアも通常版で起動を試みます。接続開始には従来と同じプロセス分離と認証の検査が必要です。factory ペアでの実機接続は検証対象として残っています。
 
 公式の[ADB Wi-Fi 2.0説明](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)はAndroid 17とADB 37.0.0以降を対象にしています。TailADBでは、その世代のadbdを既存のTailscale専用listenerへ接続する互換処理を扱います。
 
@@ -24,7 +24,7 @@ SM-S948Q / BZI9、SDK 37、One UI 90000、ビルド表示`CP2A.260605.016.S948QO
 | `adbd` | `459d1f67760789bdf8eb5a7a5c1bbe409d5dd3837d408ce4d7d14e496fcb8cbb` | `android16` |
 | `libadbd_auth.so` | `46bff7ced0447286293b5597b43a660db0ae3a954dd9a5db9725bf6bb6cb6a6e` | 同上の明示ペア |
 
-`android17_legacy_adbd.h`へこのペアを独立して記録しました。ADB本体だけ、OSの表示だけで互換性を推定せず、認証ライブラリも一致したときに16用の処理を選びます。未知・空・登録していない混在ペアは拒否します。factory 17のプロファイルと認証API対応は削除していません。16の元ソースと許可ペアは[android16.md](android16.md)を参照してください。
+`android17_legacy_adbd.h`へこのペアを独立して記録しました。認証ライブラリとADB本体の組み合わせから16用または17用の処理を選びます。未知の組み合わせでは「診断」タブに有効なファイルのハッシュと詳細を表示します。16の元ソースと許可ペアは[android16.md](android16.md)を参照してください。
 
 ## 認証APIと接続管理
 
@@ -60,15 +60,13 @@ python3 tools/check-auth-abi.py \
 
 ## ビルドと検証
 
-通常版と17検証版でarm64-v8a・x86_64のnativeコンパイル、release Lintとreleaseビルドを確認しました。検証版は`versionName`に`-android17-validation`が付きます。debug Activityやdebuggableを有効化する方式ではありません。
+「診断」タブではroot経由でファイルを読み、ADBの組み合わせ、選択ユーザーのTailscale接続、待受の状態を確認できます。診断操作は待受を再起動しません。
 
 ```sh
 python3 tools/test-native.py
 ./gradlew :app:lintRelease :app:assembleRelease
-./gradlew -PtailadbAndroid17Validation=true :app:lintRelease :app:assembleRelease
 ```
 
-Gradleのnativeタスクはこの設定を入力として追跡し、ビルド方式を切り替えた際に古いnative成果物を流用しません。通常ビルドへ戻す際は、プロパティを付けずに再ビルドします。検証版を通常のGitHub Releaseや利用者向け配布物へ混ぜないでください。
 
 ASan/UBSanを使ったportable Cテスト4実行（ペア判定の通常/検証版、認証ABI、状態レコード）に加え、Linux上で実際の`policy.c`と`supervisor.c`を組み込む統合テスト2本が通過しています。
 

@@ -12,6 +12,19 @@
   <string name="app_name">Tail ADB</string>
   <string name="connection">Connection</string>
   <string name="settings">Settings</string>
+  <string name="diagnostics">Diagnostics</string>
+  <string name="diagnostic_description">Check root access, the active ADB binaries, and the selected Tailscale connection. The check does not restart the listener.</string>
+  <string name="diagnostic_run">Run diagnostics</string>
+  <string name="diagnostic_backend">Listener: %1$s</string>
+  <string name="diagnostic_system">%1$s · Android API %2$d</string>
+  <string name="diagnostic_unchecked">ADB binaries have not been checked</string>
+  <string name="diagnostic_checking">Checking ADB binaries and Tailscale…</string>
+  <string name="diagnostic_verified">Root available · tested ADB pair detected</string>
+  <string name="diagnostic_try_start">Root available · compatible ADB profile detected. Starting the listener will check isolation on this device.</string>
+  <string name="diagnostic_read_failed">Root available · one or both ADB binaries could not be read</string>
+  <string name="diagnostic_unknown_pair">Root available · no compatible profile for these ADB binaries</string>
+  <string name="diagnostic_abi_mismatch">Root available · this Android version is incompatible with the detected ADB profile</string>
+  <string name="diagnostic_failed">Could not run diagnostics through root. Check the app’s root permission.</string>
   <string name="start">Start ADB</string>
   <string name="stop">Stop</string>
   <string name="port">Port</string>
@@ -22,7 +35,7 @@
   <string name="instructions">Connect Tailscale on this phone first, then start ADB. Run the command below from your computer. A new host remains unauthorized until you allow shell access here.</string>
   <string name="scope">This app’s listener is bound to the verified Tailscale VPN interface and address. It does not change Android’s wireless debugging setting or existing ADB listeners.</string>
   <string name="root_hint">Root is required to start the isolated ADB process. Access is requested automatically when the app opens.</string>
-  <string name="compatibility">Requires a verified Android 16 or 17 ADB daemon/authentication library pair on SM-S948Q and KernelSU with no-new-privileges support. Unsupported combinations cannot start.</string>
+  <string name="compatibility">Requires a compatible Android 16 or 17 ADB daemon and authentication library, and KernelSU with no-new-privileges support.</string>
   <string name="isolation">ADB shell network operations run in an isolated network namespace. Normal apps retain their own network access. Standard Android wireless debugging can be turned off independently.</string>
   <string name="licenses">Licenses</string>
   <string name="language">App language</string>
@@ -66,7 +79,7 @@
   <string name="state_network_inspection">Could not finish checking the Tailscale VPN</string>
   <string name="state_retrying">Restarting ADB</string>
   <string name="state_root">Root permission is required</string>
-  <string name="state_compat">This ADB daemon and authentication library combination is unsupported</string>
+  <string name="state_compat">ADB compatibility check failed · see Diagnostics</string>
   <string name="state_isolation">Could not establish secure isolation</string>
   <string name="state_bind">Could not open the Tailscale port</string>
   <string name="state_crashes">Stopped after repeated ADB failures</string>
