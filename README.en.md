@@ -34,6 +34,8 @@ Automatic startup after device boot can be switched on or off in settings. The d
 
 Physical-device validation covers Galaxy S26 Ultra `SM-S948Q` on Android 17 / One UI 9 (`CP2A.260605.016.S948QOPU1BZI9`, with supported Mainline ADB versions). Version 0.2.15 also attempts startup with the factory ADB pair from that ROM.
 
+arrows We2 Plus `M08` on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) uses the same startup and host-approval workflow. [Device validation (Japanese)](docs/compatibility/arrows-m08.md)
+
 You need:
 
 - A compatible device running KernelSU with `--ksu-no-new-privs` support; validation used version code 32664.
@@ -45,7 +47,7 @@ No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not root the de
 
 ## Installation
 
-Download the latest release APK from [GitHub Releases](https://github.com/OneUI-Mods/tail-adb/releases). Distributed APKs are signed with a dedicated release key.
+Download the latest release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/tail-adb/releases). Distributed APKs are signed with a dedicated release key.
 
 ```sh
 adb install -r TailAdb-VERSION-release.apk

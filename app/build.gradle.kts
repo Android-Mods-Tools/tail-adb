@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.tailadb"
         minSdk = 36
         targetSdk = 37
-        versionCode = 19
-        versionName = "0.2.17"
+        versionCode = 21
+        versionName = "0.2.19"
     }
     signingConfigs {
         if (!distribution.isEmpty)

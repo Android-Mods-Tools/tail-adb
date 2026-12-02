@@ -10,11 +10,13 @@ struct tailadb_daemon_profile {
   const char *label;
   const char *policy_abi;
   bool verified;
+  int required_sdk;
   const char *adbd_sha256;
   const char *auth_sha256;
 };
 
 #include "profiles/android16.h"
+#include "profiles/android16_arrows_m08.h"
 #include "profiles/android17.h"
 #include "profiles/android17_legacy_adbd.h"
 #include "profiles/android17_mainline_373041180.h"
@@ -24,6 +26,7 @@ static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const 
   if (!adbd || !auth)
     return NULL;
   const struct tailadb_daemon_profile *profiles[] = {&tailadb_android16, &tailadb_android17,
+                                                     &tailadb_android16_arrows_m08,
                                                      &tailadb_android17_legacy_adbd,
                                                      &tailadb_android17_mainline_373041180};
   for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
@@ -36,8 +39,7 @@ static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const 
 
 static inline bool tailadb_daemon_sdk_supported(const struct tailadb_daemon_profile *profile,
                                                 int sdk) {
-  // The 17 ABI profiles are built against the Android 17 auth call paths.
-  return profile && (strcmp(profile->policy_abi, "android17") || sdk == 37);
+  return profile && (!profile->required_sdk || sdk == profile->required_sdk);
 }
 
 #endif

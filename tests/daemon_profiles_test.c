@@ -35,6 +35,11 @@ int main(void) {
   assert(!tailadb_daemon_sdk_supported(mainline, 38));
   assert(!tailadb_daemon_profile(mainline->adbd_sha256, auth));
   assert(!tailadb_daemon_profile(mainline->auth_sha256, mainline->adbd_sha256));
+  const struct tailadb_daemon_profile *m08 = &tailadb_android16_arrows_m08;
+  assert(tailadb_daemon_profile(m08->adbd_sha256, m08->auth_sha256) == m08);
+  assert(tailadb_daemon_sdk_supported(m08, 36));
+  assert(!tailadb_daemon_sdk_supported(m08, 37));
+  assert(!tailadb_daemon_profile(adbd, m08->auth_sha256));
   puts("Daemon profiles: PASS (factory 17 selectable, reviewed pairs preserved, other pairs rejected)");
   return 0;
 }

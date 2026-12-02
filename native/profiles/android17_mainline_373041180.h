@@ -9,6 +9,7 @@ static const struct tailadb_daemon_profile tailadb_android17_mainline_373041180 
     .label = "Android 17 / SM-S948Q BZI9 / Mainline ADB 373041180",
     .policy_abi = "android17",
     .verified = true,
+    .required_sdk = 37,
     .adbd_sha256 = "37498581d2dc6f249120a4a9b01087a87013d7cdc63d05ac3d6ce198470dfefb",
     .auth_sha256 = "46bff7ced0447286293b5597b43a660db0ae3a954dd9a5db9725bf6bb6cb6a6e",
 };

@@ -34,6 +34,8 @@ Tail ADBは、root化したAndroid端末にTailscale経由だけで接続でき�
 
 実機で確認した環境はGalaxy S26 Ultra `SM-S948Q`のAndroid 17 / One UI 9（`CP2A.260605.016.S948QOPU1BZI9`、対応するMainline ADB搭載）です。0.2.15以降は、同じROMに付属するADB本体でも起動時の互換性確認に進みます。
 
+arrows We2 Plus `M08` のAndroid 16（`W1VH36H.80-34-2-2-1-12-4`）でも、Galaxyと同じ開始・ホスト許可の手順を使えます。[実機確認の範囲](docs/compatibility/arrows-m08.md)
+
 必要なもの：
 
 - 対応端末で動作し、`--ksu-no-new-privs`を提供するKernelSU環境（検証版はversion code 32664）
@@ -45,7 +47,7 @@ Xposed、LSPosed、Vectorのスコープ設定は不要です。Tail ADBはroot�
 
 ## インストール
 
-[GitHub Releases](https://github.com/OneUI-Mods/tail-adb/releases)から最新のrelease APKをダウンロードしてインストールします。配布APKは専用のリリース鍵で署名しています。
+[GitHub Releases](https://github.com/Android-Mods-Tools/tail-adb/releases)から最新のrelease APKをダウンロードしてインストールします。配布APKは専用のリリース鍵で署名しています。
 
 ```sh
 adb install -r TailAdb-VERSION-release.apk

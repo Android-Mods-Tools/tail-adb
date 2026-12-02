@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   metadata:
-    uses: OneUI-Mods/OneUIModsManager/.github/workflows/release-metadata.yml@9c9d6e267a8f21974010b60881cb140140662982
+    uses: Android-Mods-Tools/AndroidModsManager/.github/workflows/release-metadata.yml@2e07c556edb34c43a7314b24ec5a0feb7a65dea7
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
