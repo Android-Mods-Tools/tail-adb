@@ -82,6 +82,7 @@ static struct local_auth_context auth_context = {.marker = 0x54414442};
 static struct auth_callbacks_v1 auth_callbacks;
 static uint64_t next_auth_id = 1;
 static enum tailadb_auth_abi auth_abi;
+static enum tailadb_auth_mode auth_mode;
 // Initialized once by the root constructor, then read-only for this backend's lifetime.
 // The supervisor restarts this backend when Android's authorized-key file changes.
 static char *authorized_keys;
@@ -296,12 +297,22 @@ void adbd_auth_run(void *context) {
     pause();
 }
 
+static bool approved_auth_session(void) {
+  pthread_mutex_lock(&session_lock);
+  bool allowed = token_valid && shell_allowed(active_peer);
+  pthread_mutex_unlock(&session_lock);
+  return allowed;
+}
+
 void adbd_auth_get_public_keys(void *context,
                                bool (*callback)(void *opaque, const char *public_key,
                                                 size_t length),
                                void *opaque) {
   if (!own_process() || context != &auth_context || !callback)
     die(123);
+  // A pre-existing Android key must still belong to an approved Tailnet session.
+  if (!approved_auth_session())
+    return;
   AUTH_INFO("auth get public keys");
   if (!authorized_keys) {
     AUTH_WARN("authorized keys: %s", authorized_keys_failure);
@@ -347,15 +358,12 @@ uint64_t adbd_auth_prompt_user_with_id(void *context, const char *key, size_t le
   if (!own_process() || context != &auth_context || !key || !length)
     die(123);
   uint64_t id = new_auth_id();
-  pthread_mutex_lock(&session_lock);
-  bool allowed = token_valid && shell_allowed(active_peer);
-  pthread_mutex_unlock(&session_lock);
-  if (allowed) {
+  if (auth_mode == TAILADB_MODE_HOST && approved_auth_session()) {
     AUTH_INFO("auth approved by Tailscale host policy length=%zu id=%llu", length,
               (unsigned long long)id);
     auth_callbacks.key_authorized(opaque, id);
   } else {
-    AUTH_WARN("auth rejected pending host approval length=%zu id=%llu", length,
+    AUTH_WARN("auth key prompt rejected by Tail ADB policy length=%zu id=%llu", length,
               (unsigned long long)id);
   }
   return id;
@@ -445,8 +453,10 @@ __attribute__((constructor)) static void configure(void) {
              *control = getenv("TAILADB_CONTROL_FD"), *su_directory = getenv("TAILADB_SU_DIR"),
              *shell_hosts = getenv("TAILADB_ALLOWED_SHELL");
   auth_abi = tailadb_auth_abi(getenv("TAILADB_AUTH_ABI"));
+  auth_mode = tailadb_auth_mode(getenv("TAILADB_AUTH_MODE"));
   if (!ip || !port || !fd || !control || !su_directory || !shell_hosts ||
-      auth_abi == TAILADB_AUTH_UNKNOWN || !parse_allowed_shell(shell_hosts) ||
+      auth_abi == TAILADB_AUTH_UNKNOWN || auth_mode == TAILADB_MODE_INVALID ||
+      !parse_allowed_shell(shell_hosts) ||
       strcmp(su_directory, "/data/local/tmp/net.ryuya_dev.tailadb"))
     die(120);
   control_fd = atoi(control);
@@ -495,6 +505,7 @@ __attribute__((constructor)) static void configure(void) {
   unsetenv("TAILADB_SU_DIR");
   unsetenv("TAILADB_ALLOWED_SHELL");
   unsetenv("TAILADB_AUTH_ABI");
+  unsetenv("TAILADB_AUTH_MODE");
 }
 
 const prop_info *__system_property_find(const char *name) {

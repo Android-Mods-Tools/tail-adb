@@ -51,6 +51,10 @@
   <string name="shell_only">shell only</string>
   <string name="shell_pending">waiting for shell approval</string>
   <string name="authorized_hosts">Authorized hosts</string>
+  <string name="auth_require_paired_key">Also require an Android-approved ADB key</string>
+  <string name="auth_require_paired_key_explanation">Require an ADB key saved by Android in addition to Tailnet host approval. Change this setting while the listener is stopped.</string>
+  <string name="android_pairing_settings">Open Android settings</string>
+  <string name="android_pairing_explanation">Use a pairing code or QR code in Developer options → Wireless debugging. If Developer options is hidden, tap Build number seven times in About phone. Android manages this separate connection.</string>
   <string name="authorized_hosts_explanation">Manage saved Tailscale IP permissions. Turning off shell access also revokes root access. Turning on root access also enables shell access.</string>
   <string name="no_authorized_hosts">No authorized hosts</string>
   <string name="root_host_explanation">Every connection starts as the Android shell user. The su command works only for a connected Tailscale IP explicitly allowed here. Changing access restarts this app’s private ADB listener.</string>

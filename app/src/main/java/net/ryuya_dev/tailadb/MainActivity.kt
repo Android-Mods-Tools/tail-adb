@@ -1,6 +1,7 @@
 package net.ryuya_dev.tailadb
 
 import android.app.LocaleManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,6 +16,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.MenuItem
@@ -90,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var diagnosticSummary: MaterialTextView
     private lateinit var diagnosticBinary: MaterialTextView
     private lateinit var runDiagnostics: MaterialButton
+    private lateinit var requirePairedKey: MaterialSwitch
     private var registered: Boolean = false
     private var renderingAccess: Boolean = false
     private var statusRefresh: StatusRefreshLoop? = null
@@ -311,6 +314,16 @@ class MainActivity : AppCompatActivity() {
         security.addView(text(getString(R.string.scope), 16))
         security.addView(text(getString(R.string.compatibility), 16))
         security.addView(text(getString(R.string.isolation), 16))
+        val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        requirePairedKey = MaterialSwitch(this).apply {
+            setText(R.string.auth_require_paired_key)
+            isChecked = preferences.getBoolean(TailService.REQUIRE_PAIRED_KEY, false)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putBoolean(TailService.REQUIRE_PAIRED_KEY, checked).apply()
+            }
+        }
+        security.addView(requirePairedKey, LayoutParams(-1, -2))
+        security.addView(text(getString(R.string.auth_require_paired_key_explanation), 14))
         security.addView(text(getString(R.string.root_host_explanation), 16))
         security.addView(text(getString(R.string.authorized_hosts), 20))
         security.addView(text(getString(R.string.authorized_hosts_explanation), 14))
@@ -384,6 +397,28 @@ class MainActivity : AppCompatActivity() {
         diagnosticBinary = text("", 14)
         diagnosticBinary.setTextIsSelectable(true)
         card(content).addView(diagnosticBinary)
+        val androidPairing = card(content)
+        androidPairing.addView(text(getString(R.string.android_pairing_explanation), 14))
+        androidPairing.addView(
+            button(R.string.android_pairing_settings, Runnable {
+                val developerOptionsEnabled =
+                    runCatching {
+                        Settings.Global.getInt(
+                            contentResolver,
+                            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+                            0,
+                        ) == 1
+                    }.getOrDefault(false)
+                val action =
+                    if (developerOptionsEnabled) Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+                    else Settings.ACTION_DEVICE_INFO_SETTINGS
+                try {
+                    startActivity(Intent(action))
+                } catch (_: ActivityNotFoundException) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }),
+        )
     }
 
     private fun renderDiagnostics(code: String, detail: String, networkLabel: Int) {
@@ -797,6 +832,8 @@ class MainActivity : AppCompatActivity() {
         start!!.setEnabled(!TailService.running && !busy && !backend)
         stop!!.setEnabled(!TailService.running && backend)
         port!!.setEnabled(!TailService.running && !backend)
+        requirePairedKey.isEnabled = !TailService.running && !busy && !backend &&
+            code != "AUTO_STARTING"
         renderVpnCandidates(code!!, detail!!)
         val peer = State.prefs(this)!!.getString("peer", "")
         val accessPreferences = getSharedPreferences("settings", Context.MODE_PRIVATE)

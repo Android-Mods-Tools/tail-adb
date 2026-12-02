@@ -44,6 +44,7 @@
 #include <unistd.h>
 
 #include "daemon_profiles.h"
+#include "auth_compat.h"
 #include "bounded_command.h"
 #include "network_recovery.h"
 #include "status_record.h"
@@ -1181,9 +1182,9 @@ int main(int argc, char **argv) {
     event("NETWORK_CHECK", detail);
     return 0;
   }
-  bool daemonize = argc == 9 && !strcmp(argv[1], "--start");
+  bool daemonize = argc > 1 && !strcmp(argv[1], "--start");
   int argument = daemonize ? 2 : 1;
-  if ((!daemonize && argc != 8) || (daemonize && argc != 9)) {
+  if (argc != argument + 7 && argc != argument + 8) {
     event("ERROR_ARGUMENT", "");
     return 2;
   }
@@ -1193,9 +1194,11 @@ int main(int argc, char **argv) {
   long port = strtol(argv[argument + 3], &end, 10);
   char *user_end;
   long user_id = strtol(argv[argument + 4], &user_end, 10);
+  const char *auth_mode = argc == argument + 8 ? argv[argument + 7] : "host";
   struct authorization shell_authorization = {0};
   struct authorization root_authorization = {0};
   if (*end || *user_end || port < 1024 || port > 65535 || user_id < 0 || user_id > 21474 ||
+      tailadb_auth_mode(auth_mode) == TAILADB_MODE_INVALID ||
       strcmp(directory, "/data/local/tmp/net.ryuya_dev.tailadb") || strlen(shim) > 500 ||
       strlen(su_source) > 500 || !parse_authorization(argv[argument + 5], &shell_authorization) ||
       !parse_authorization(argv[argument + 6], &root_authorization)) {
@@ -1419,6 +1422,7 @@ int main(int argc, char **argv) {
           setenv("TAILADB_SU_DIR", directory, 1);
           setenv("TAILADB_ALLOWED_SHELL", argv[argument + 5], 1);
           setenv("TAILADB_AUTH_ABI", daemon_profile->policy_abi, 1);
+          setenv("TAILADB_AUTH_MODE", auth_mode, 1);
           setenv("LD_PRELOAD", policy_copy, 1);
           setenv("LD_LIBRARY_PATH", "/apex/com.android.adbd/lib64:/system/lib64", 1);
           unsetenv("ANDROID_SOCKET_adbd");

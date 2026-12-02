@@ -51,6 +51,10 @@
   <string name="shell_only">shellのみ</string>
   <string name="shell_pending">shell許可待ち</string>
   <string name="authorized_hosts">許可済みホスト</string>
+  <string name="auth_require_paired_key">Androidで許可したADB鍵も要求する</string>
+  <string name="auth_require_paired_key_explanation">オンにすると、Tailscale接続元の許可に加えて、Androidに登録済みのADB鍵が必要です。待受を停止しているときに変更できます。</string>
+  <string name="android_pairing_settings">Androidの設定を開く</string>
+  <string name="android_pairing_explanation">開発者向けオプションの「ワイヤレスデバッグ」でペア設定コードやQRコードを使えます。オプションが隠れている場合は端末情報でビルド番号を7回タップします。標準の接続はAndroidが管理します。</string>
   <string name="authorized_hosts_explanation">保存したTailscale IPごとに権限を管理します。shellをオフにするとrootも失効し、rootをオンにするとshellも有効になります。</string>
   <string name="no_authorized_hosts">許可済みホストはありません</string>
   <string name="root_host_explanation">接続直後は必ずAndroidのshellユーザーです。suは、ここで明示的に許可した接続中のTailscale IPからだけ利用できます。許可の変更時は、このアプリ専用のADB待受を起動し直します。</string>

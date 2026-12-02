@@ -81,6 +81,7 @@ class TailService : Service() {
 
     companion object {
         const val ROOT_DIRECTORY: String = "/data/local/tmp/net.ryuya_dev.tailadb"
+        const val REQUIRE_PAIRED_KEY = "require_paired_key"
         @JvmField @Volatile var running: Boolean = false
 
         @JvmStatic
@@ -112,6 +113,8 @@ class TailService : Service() {
                 val selectedUser = settings.getInt("tailscale_user", currentUser)
                 val shellAllowed = settings.getString("shell_hosts", "")
                 val rootAllowed = settings.getString("allowed_hosts", "")
+                val authMode =
+                    if (settings.getBoolean(REQUIRE_PAIRED_KEY, false)) "paired-key" else "host"
                 command =
                     ("exec " +
                         TailService.quote(helper.getAbsolutePath()) +
@@ -128,7 +131,8 @@ class TailService : Service() {
                         " " +
                         TailService.quote(if (shellAllowed == null) "" else shellAllowed) +
                         " " +
-                        TailService.quote(if (rootAllowed == null) "" else rootAllowed))
+                        TailService.quote(if (rootAllowed == null) "" else rootAllowed) +
+                        " " + authMode)
             }
             val process =
                 (if (stop) ProcessBuilder("su", "-c", command)

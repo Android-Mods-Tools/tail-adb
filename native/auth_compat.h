@@ -8,6 +8,15 @@
 #include <string.h>
 
 enum tailadb_auth_abi { TAILADB_AUTH_UNKNOWN, TAILADB_AUTH_ANDROID16, TAILADB_AUTH_ANDROID17 };
+enum tailadb_auth_mode { TAILADB_MODE_INVALID, TAILADB_MODE_HOST, TAILADB_MODE_PAIRED_KEY };
+
+static inline enum tailadb_auth_mode tailadb_auth_mode(const char *name) {
+  if (name && !strcmp(name, "host"))
+    return TAILADB_MODE_HOST;
+  if (name && !strcmp(name, "paired-key"))
+    return TAILADB_MODE_PAIRED_KEY;
+  return TAILADB_MODE_INVALID;
+}
 
 // Android 17 negotiates V1 when get_max_version() returns 1. Keep the proven
 // authorization callbacks; TailADB owns its listener and never needs callbacks

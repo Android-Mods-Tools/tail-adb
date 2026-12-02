@@ -58,6 +58,17 @@ static void check_key_snapshot(void) {
     for (int abi = TAILADB_AUTH_ANDROID16; abi <= TAILADB_AUTH_ANDROID17; abi++) {
       auth_abi = (enum tailadb_auth_abi)abi;
       delivered_keys = 0;
+      active_peer = inet_addr("100.64.0.11");
+      allowed_shell_count = 1;
+      allowed_shell[0].s_addr = inet_addr("100.64.0.12");
+      token_valid = true;
+      adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
+      assert(delivered_keys == 0); // An Android key alone cannot grant Tailnet shell access.
+      allowed_shell[0].s_addr = active_peer;
+      token_valid = false;
+      adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
+      assert(delivered_keys == 0);
+      token_valid = true;
       adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
       assert(delivered_keys == 2);
     }
@@ -126,6 +137,7 @@ int main(void) {
   check_key_snapshot();
   for (int i = TAILADB_AUTH_ANDROID16; i <= TAILADB_AUTH_ANDROID17; i++) {
     auth_abi = (enum tailadb_auth_abi)i;
+    auth_mode = TAILADB_MODE_HOST;
     assert(adbd_auth_get_max_version() == 1);
     assert(!adbd_auth_supports_feature(0));
     struct auth_callbacks_v1 callbacks = {1, authorized, removed};
@@ -148,6 +160,14 @@ int main(void) {
     token_valid = false;
     adbd_auth_prompt_user_with_id(context, "test-key", 8, &approvals);
     assert(approvals == 1); // Revoking the session stops subsequent approvals.
+    auth_mode = TAILADB_MODE_PAIRED_KEY;
+    token_valid = true;
+    adbd_auth_prompt_user(context, "new-key", 7, &approvals);
+    assert(approvals == 1); // Paired-key mode never accepts an unregistered key prompt.
+    delivered_keys = 0;
+    adbd_auth_get_public_keys(context, receive_key, &delivered_keys);
+    assert(delivered_keys == 0); // A missing Android keystore stays closed in paired-key mode.
+    token_valid = false;
 
     assert(adbd_auth_register_service(context, NULL, "_adb._tcp", 5555) == 1);
     assert(adbd_auth_unregister_service(context, "test", NULL) == 1);

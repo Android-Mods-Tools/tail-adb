@@ -76,6 +76,8 @@ uid=2000(shell) ... context=u:r:shell:s0
 
 Enable **Allow root escalation** only for hosts that need root, then use `su -c <command>` inside ADB shell. Disabling root preserves shell access. Disabling shell also revokes root access. Review and edit saved grants under **Approved hosts** in settings.
 
+Enable **Also require an Android-approved ADB key** to require both Tail ADB host approval and a key already saved by Android. Host approval remains the default. For Android wireless debugging with a pairing code or QR code, open Developer options from Diagnostics. Android manages that connection and its permissions separately.
+
 The dedicated listener continues after the UI closes, without a persistent notification. Use **Stop** in the app to shut it down. With automatic startup enabled, the app attempts startup after a normal Android boot or soft reboot. If root is unavailable, it stops rather than repeatedly requesting permission or retrying.
 
 ## Connection checks and automatic recovery
