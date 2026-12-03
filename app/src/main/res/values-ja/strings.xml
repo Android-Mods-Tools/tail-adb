@@ -78,6 +78,7 @@
   <string name="state_starting">開始しています</string>
   <string name="state_auto_starting">起動完了後に開始しています</string>
   <string name="state_stopping">停止しています</string>
+  <string name="state_applying_access">権限を反映中・再接続しています</string>
   <string name="state_listening">Tailscaleで接続待ち</string>
   <string name="state_waiting">Tailscaleの接続待ち</string>
   <string name="state_selected_user">選択したユーザーのTailscaleは未接続です</string>

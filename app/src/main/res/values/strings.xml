@@ -79,6 +79,7 @@
   <string name="state_starting">Starting</string>
   <string name="state_auto_starting">Starting after boot</string>
   <string name="state_stopping">Stopping</string>
+  <string name="state_applying_access">Applying access · reconnecting</string>
   <string name="state_listening">Listening on Tailscale</string>
   <string name="state_waiting">Waiting for Tailscale</string>
   <string name="state_selected_user">Tailscale is not connected for the selected user</string>

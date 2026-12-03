@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.SystemClock
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -26,9 +27,14 @@ class TailService : Service() {
         TailService.running = true
         val action: String? = if (intent == null) "" else intent.getAction()
         val stop: Boolean = "STOP" == action
-        val restart: Boolean = "RESTART" == action
+        val applyAccess = ACTION_APPLY_ACCESS == action
+        val restart: Boolean = "RESTART" == action || applyAccess
         val verify: Boolean = "VERIFY_NETWORK" == action
         val diagnose = "DIAGNOSE" == action
+        if (applyAccess) {
+            val state = State.prefs(this)!!
+            accessUpdate = AccessUpdate(state.getString("detail", "").orEmpty(), state.getString("peer", "").orEmpty())
+        }
         if (diagnose) State.setDiagnosticState(this, "CHECKING")
         if (!verify && !diagnose) State.set(this, if (stop || restart) "STOPPING" else "STARTING", "")
         work!!.execute(
@@ -46,14 +52,14 @@ class TailService : Service() {
                             ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
                         TailService.await(this, process, if (diagnose) 12 else 8, diagnose)
                     } else if (restart) {
-                        runBackendCommand(this, true)
-                        Thread.sleep(300)
-                        State.set(this, "STARTING", "")
-                        runBackendCommand(this, false)
+                        if (runBackendCommand(this, true)) {
+                            State.set(this, "STARTING", "")
+                            if (runBackendCommand(this, false) && applyAccess) waitForAccessUpdate()
+                        }
                     } else {
                         runBackendCommand(this, stop)
                     }
-                    if (!diagnose) {
+                    if (!diagnose && !applyAccess) {
                         Thread.sleep(300)
                         TailService.refreshState(this)
                     }
@@ -61,6 +67,7 @@ class TailService : Service() {
                     if (diagnose) State.setDiagnosticState(this, "FAILED")
                     else State.set(this, "ERROR_PROCESS", error.javaClass.getSimpleName())
                 } finally {
+                    if (applyAccess) accessUpdate = null
                     TailService.running = false
                     sendBroadcast(Intent(State.ACTION).setPackage(getPackageName()))
                     stopSelf(startId)
@@ -68,6 +75,16 @@ class TailService : Service() {
             },
         )
         return Service.START_NOT_STICKY
+    }
+
+    private fun waitForAccessUpdate() {
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        do {
+            refreshState(this, timeoutSeconds = 2)
+            val state = State.prefs(this)!!.getString("state", "").orEmpty()
+            if (state == "LISTENING" || state.startsWith("WAITING_") || state.startsWith("ERROR_")) return
+            Thread.sleep(200)
+        } while (SystemClock.elapsedRealtime() < deadline)
     }
 
     override fun onDestroy() {
@@ -80,9 +97,12 @@ class TailService : Service() {
     }
 
     companion object {
+        const val ACTION_APPLY_ACCESS = "APPLY_ACCESS"
         const val ROOT_DIRECTORY: String = "/data/local/tmp/net.ryuya_dev.tailadb"
         const val REQUIRE_PAIRED_KEY = "require_paired_key"
         @JvmField @Volatile var running: Boolean = false
+        @Volatile var accessUpdate: AccessUpdate? = null
+            private set
 
         @JvmStatic
         private fun quote(text: String): String {
@@ -92,7 +112,7 @@ class TailService : Service() {
         @JvmStatic
         @JvmOverloads
         @Throws(Exception::class)
-        fun runBackendCommand(context: Context, stop: Boolean, timeoutSeconds: Long = 30) {
+        fun runBackendCommand(context: Context, stop: Boolean, timeoutSeconds: Long = 30): Boolean {
             val folder = context.getApplicationInfo().nativeLibraryDir
             val helper = File(folder, "libtailadb_exec.so")
             if (!helper.canExecute()) throw IOException("Missing native backend")
@@ -139,11 +159,11 @@ class TailService : Service() {
                     else ProcessBuilder("su", "--ksu-no-new-privs", "-c", command))
                     .redirectErrorStream(true)
                     .start()
-            TailService.await(context, process, timeoutSeconds)
+            return TailService.await(context, process, timeoutSeconds)
         }
 
         @JvmStatic
-        fun refreshState(context: Context) {
+        fun refreshState(context: Context, timeoutSeconds: Long = 10) {
             try {
                 val helper: String =
                     context.getApplicationInfo().nativeLibraryDir + "/libtailadb_exec.so"
@@ -153,7 +173,7 @@ class TailService : Service() {
                         " --status " +
                         TailService.quote(TailService.ROOT_DIRECTORY)
                 val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-                TailService.await(context, process, 10)
+                TailService.await(context, process, timeoutSeconds)
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
             } catch (error: Throwable) {
@@ -169,7 +189,7 @@ class TailService : Service() {
             process: java.lang.Process,
             timeoutSeconds: Long,
             diagnose: Boolean = false,
-        ) {
+        ): Boolean {
             val reader =
                 Executors.newSingleThreadExecutor(
                     ThreadFactory { task: Runnable? ->
@@ -185,8 +205,10 @@ class TailService : Service() {
                 if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS))
                     throw IOException("Root command timeout")
                 val nativeError = parsed.get(2, TimeUnit.SECONDS) == true
-                if (process.exitValue() != 0 && !nativeError)
+                val success = process.exitValue() == 0
+                if (!success && !nativeError)
                     throw IOException("Root command failed")
+                return success && !nativeError
             } finally {
                 process.destroyForcibly()
                 parsed.cancel(true)
@@ -234,4 +256,6 @@ class TailService : Service() {
             return nativeError
         }
     }
+
+    data class AccessUpdate(val detail: String, val peer: String)
 }

@@ -523,7 +523,7 @@ class MainActivity : AppCompatActivity() {
         edit.apply()
         val state = State.prefs(this)!!.getString("state", "STOPPED")
         if (state != "STOPPED" && !state!!.startsWith("ERROR_"))
-            startService(Intent(this, TailService::class.java).setAction("RESTART"))
+            startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_APPLY_ACCESS))
         render()
     }
 
@@ -765,11 +765,12 @@ class MainActivity : AppCompatActivity() {
     private fun render() {
         val code = State.prefs(this)!!.getString("state", "STOPPED")
         val detail = State.prefs(this)!!.getString("detail", "")
+        val accessUpdate = TailService.accessUpdate
         val active: Boolean = code == "LISTENING"
         val busy: Boolean = code == "STARTING" || code == "RETRYING" || code == "STOPPING"
         val backend: Boolean = active || code!!.startsWith("WAITING_") || code == "RETRYING"
         status!!.setText(R.string.connection)
-        badge!!.setText(State.label(code))
+        badge!!.setText(if (accessUpdate != null) R.string.state_applying_access else State.label(code))
         val icon: Int =
             if (active) R.drawable.ic_shield
             else (if (code!!.startsWith("ERROR_")) R.drawable.ic_error else R.drawable.ic_clock)
@@ -783,7 +784,7 @@ class MainActivity : AppCompatActivity() {
                 else androidx.appcompat.R.attr.colorPrimary,
             )
         shield!!.setColorFilter(color)
-        progress!!.setVisibility(if (busy) View.VISIBLE else View.GONE)
+        progress!!.setVisibility(if (busy || accessUpdate != null) View.VISIBLE else View.GONE)
         val selectedUser =
             getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getInt("tailscale_user", currentUserId())
@@ -815,16 +816,17 @@ class MainActivity : AppCompatActivity() {
                 else -> R.string.network_unverified
             }
         networkUser!!.setText(
-            getString(R.string.network_user_status, userLabel(selectedUser), getString(checkLabel)),
+            getString(R.string.network_user_status, userLabel(selectedUser),
+                getString(if (accessUpdate != null) R.string.state_applying_access else checkLabel)),
         )
         renderDiagnostics(code, detail, checkLabel)
         verifyNetwork!!.setEnabled(!TailService.running)
-        val host: String? = detail!!.split("\t".toRegex()).toTypedArray()[0]
-        endpoint!!.setText(if (active) "adb connect " + host else "—")
-        copy!!.setEnabled(active && selectedMatches)
+        val host = (accessUpdate?.detail ?: detail.orEmpty()).substringBefore('\t')
+        endpoint!!.setText(if ((active || accessUpdate != null) && host.isNotBlank()) "adb connect $host" else "—")
+        copy!!.setEnabled(accessUpdate == null && active && selectedMatches)
         val endpointFields = detail!!.split("\t".toRegex()).toTypedArray()
         companionCopy!!.setEnabled(
-            active &&
+            accessUpdate == null && active &&
                 selectedMatches &&
                 endpointFields.size >= 5 &&
                 endpointFields[4].matches("[1-9][0-9]{3,4}".toRegex()),
@@ -835,7 +837,7 @@ class MainActivity : AppCompatActivity() {
         requirePairedKey.isEnabled = !TailService.running && !busy && !backend &&
             code != "AUTO_STARTING"
         renderVpnCandidates(code!!, detail!!)
-        val peer = State.prefs(this)!!.getString("peer", "")
+        val peer = accessUpdate?.peer ?: State.prefs(this)!!.getString("peer", "")
         val accessPreferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
         val shellHosts = hostSet(accessPreferences.getString("shell_hosts", ""))
         val rootHosts = hostSet(accessPreferences.getString("allowed_hosts", ""))
