@@ -986,10 +986,15 @@ class MainActivity : AppCompatActivity() {
                 MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.technical)
                     .setMessage(
-                        code + (if (TextCompatibility.isBlank(detail!!)) "" else "\n" + detail),
+                        code + (if (detail.isNullOrBlank()) "" else "\n\n" + detail),
                     )
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
+                    .findViewById<android.widget.TextView>(android.R.id.message)
+                    ?.apply {
+                        setTextIsSelectable(true)
+                        setLineSpacing(dp(4).toFloat(), 1f)
+                    }
             },
         )
     }

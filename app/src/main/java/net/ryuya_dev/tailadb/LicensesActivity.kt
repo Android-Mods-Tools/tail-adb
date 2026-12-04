@@ -22,9 +22,24 @@ class LicensesActivity : AppCompatActivity() {
         super.onCreate(saved)
         val root = LinearLayout(this)
         root.setOrientation(LinearLayout.VERTICAL)
-        setContentView(root)
-        ViewCompat.setOnApplyWindowInsetsListener(
+        val frame = android.widget.FrameLayout(this)
+        frame.addView(
             root,
+            android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER_HORIZONTAL),
+        )
+        val maximumWidth = (720 * resources.displayMetrics.density).toInt()
+        frame.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
+            val available = right - left - view.paddingLeft - view.paddingRight
+            val width = if (available > maximumWidth) maximumWidth else -1
+            val params = root.layoutParams
+            if (params.width != width) {
+                params.width = width
+                root.requestLayout()
+            }
+        }
+        setContentView(frame)
+        ViewCompat.setOnApplyWindowInsetsListener(
+            frame,
             OnApplyWindowInsetsListener { v: View?, insets: WindowInsetsCompat? ->
                 val p = insets!!.getInsets(Type.systemBars() or Type.displayCutout())
                 v!!.setPadding(p.left, p.top, p.right, p.bottom)
@@ -40,6 +55,8 @@ class LicensesActivity : AppCompatActivity() {
         root.addView(scroll, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
         val text = MaterialTextView(this)
         text.setTextIsSelectable(true)
+        text.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+        text.setLineSpacing(4 * resources.displayMetrics.density, 1f)
         val padding = Math.round(20 * getResources().getDisplayMetrics().density)
         text.setPadding(padding, padding, padding, padding)
         scroll.addView(text, android.view.ViewGroup.LayoutParams(-1, -2))
