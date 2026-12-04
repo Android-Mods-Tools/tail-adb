@@ -50,6 +50,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener
 import com.google.android.material.navigationrail.NavigationRailView
+import com.google.android.material.R.attr as M
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -314,8 +315,8 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
                     }
                 },
+                androidx.appcompat.R.attr.borderlessButtonStyle,
             )
-        companionCopy = restyle(requireNotNull(companionCopy), androidx.appcompat.R.attr.borderlessButtonStyle)
         companionCopy!!.setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
         address.addView(companionCopy, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val access = group(connection!!, getString(R.string.connected_host))
@@ -375,8 +376,8 @@ class MainActivity : AppCompatActivity() {
             button(
                 R.string.stop,
                 Runnable { startService(Intent(this, TailService::class.java).setAction("STOP")) },
+                M.materialButtonOutlinedStyle,
             )
-        stop = restyle(requireNotNull(stop), M.materialButtonOutlinedStyle)
         val controls = LinearLayout(this)
         controls.setOrientation(LinearLayout.HORIZONTAL)
         controls.setBaselineAligned(false)
@@ -386,36 +387,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildSettings() {
-        val security = card(settings!!)
-        security.addView(note(getString(R.string.scope), 15))
-        security.addView(note(getString(R.string.compatibility), 15))
-        security.addView(note(getString(R.string.isolation), 15))
-        security.addView(divider())
-        val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        requirePairedKey = MaterialSwitch(this).apply {
-            setText(R.string.auth_require_paired_key)
-            isChecked = preferences.getBoolean(TailService.REQUIRE_PAIRED_KEY, false)
-            setOnCheckedChangeListener { _, checked ->
-                preferences.edit().putBoolean(TailService.REQUIRE_PAIRED_KEY, checked).apply()
-            }
-        }
-        requirePairedKey.minHeight = dp(56)
-        security.addView(requirePairedKey, LayoutParams(-1, -2))
-        security.addView(note(getString(R.string.auth_require_paired_key_explanation), 14))
-        security.addView(divider())
-        security.addView(note(getString(R.string.root_host_explanation), 14))
-        security.addView(heading(getString(R.string.authorized_hosts)))
-        security.addView(note(getString(R.string.authorized_hosts_explanation), 14))
-        authorizedHostsList = LinearLayout(this)
-        authorizedHostsList!!.setOrientation(LinearLayout.VERTICAL)
-        security.addView(authorizedHostsList, LayoutParams(-1, -2))
-        val startup = card(settings!!)
-        val vpn = card(settings!!)
-        vpn.addView(heading(getString(R.string.tailscale_user)))
+        // Root status first: it gates everything else on this page.
+        val permissions = group(settings!!, null)
+        rootState = text(getString(R.string.root_checking), 16)
+        rootState!!.setTypeface(medium())
+        rootState!!.setPadding(0, dp(14), 0, dp(2))
+        ViewCompat.setAccessibilityLiveRegion(requireNotNull(rootState), ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
+        permissions.addView(rootState)
+        permissions.addView(note(getString(R.string.root_hint), 13))
+        val vpn = group(settings!!, getString(R.string.tailscale_user))
         vpnUser = button(R.string.choose_tailscale_user, Runnable { this.showVpnUserDialog() })
-        vpn.addView(vpnUser, LayoutParams(-1, dp(56)))
-        vpn.addView(note(getString(R.string.tailscale_user_explanation), 14))
-        val autoStart = MaterialSwitch(this)
+        tonal(requireNotNull(vpnUser))
+        vpn.addView(vpnUser, action())
+        vpn.addView(note(getString(R.string.tailscale_user_explanation), 13))
+        val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val startup = group(settings!!, null)
+        val autoStart = switchRow()
         autoStart.setText(R.string.auto_start)
         autoStart.setChecked(BootReceiver.isEnabled(this))
         autoStart.setOnCheckedChangeListener(
@@ -423,14 +410,33 @@ class MainActivity : AppCompatActivity() {
                 BootReceiver.setEnabled(this, checked)
             },
         )
-        startup.addView(autoStart, LayoutParams(-1, dp(56)))
-        startup.addView(note(getString(R.string.auto_start_explanation), 14))
-        val permissions = card(settings!!)
-        rootState = text(getString(R.string.root_checking), 18)
-        rootState!!.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        permissions.addView(rootState)
-        permissions.addView(note(getString(R.string.root_hint), 14))
-        settings!!.addView(
+        startup.addView(autoStart, LayoutParams(-1, -2))
+        startup.addView(note(getString(R.string.auto_start_explanation), 13))
+        startup.addView(divider())
+        requirePairedKey = switchRow().apply {
+            setText(R.string.auth_require_paired_key)
+            isChecked = preferences.getBoolean(TailService.REQUIRE_PAIRED_KEY, false)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putBoolean(TailService.REQUIRE_PAIRED_KEY, checked).apply()
+            }
+        }
+        startup.addView(requirePairedKey, LayoutParams(-1, -2))
+        startup.addView(note(getString(R.string.auth_require_paired_key_explanation), 13))
+        val security = group(settings!!, getString(R.string.authorized_hosts))
+        security.addView(note(getString(R.string.root_host_explanation), 13).apply { setPadding(0, dp(12), 0, dp(6)) })
+        security.addView(note(getString(R.string.authorized_hosts_explanation), 13))
+        security.addView(divider())
+        authorizedHostsList = LinearLayout(this)
+        authorizedHostsList!!.setOrientation(LinearLayout.VERTICAL)
+        security.addView(authorizedHostsList, LayoutParams(-1, -2))
+        val about = group(settings!!, getString(R.string.technical))
+        about.addView(note(getString(R.string.scope), 13).apply { setPadding(0, dp(12), 0, dp(10)) })
+        about.addView(divider())
+        about.addView(note(getString(R.string.compatibility), 13))
+        about.addView(divider())
+        about.addView(note(getString(R.string.isolation), 13))
+        val app = group(settings!!, null)
+        app.addView(
             button(
                 R.string.language,
                 Runnable {
@@ -450,14 +456,17 @@ class MainActivity : AppCompatActivity() {
                         )
                         .show()
                 },
-            ),
+                androidx.appcompat.R.attr.borderlessButtonStyle,
+            ).apply { setGravity(Gravity.START or Gravity.CENTER_VERTICAL) },
             spacedAction(),
         )
-        settings!!.addView(
+        app.addView(divider())
+        app.addView(
             button(
                 R.string.licenses,
                 Runnable { startActivity(Intent(this, LicensesActivity::class.java)) },
-            ),
+                androidx.appcompat.R.attr.borderlessButtonStyle,
+            ).apply { setGravity(Gravity.START or Gravity.CENTER_VERTICAL) },
             spacedAction(),
         )
         val version = note(getString(R.string.version, BuildConfig.VERSION_NAME), 13)
@@ -467,28 +476,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildDiagnostics() {
-        val content = column()
+        val content = page()
         diagnosticsScroll.addView(content)
-        val panel = card(content)
-        panel.addView(heading(getString(R.string.diagnostics)))
-        panel.addView(note(getString(R.string.diagnostic_description), 14))
+        val panel = group(content, getString(R.string.diagnostics))
+        panel.addView(note(getString(R.string.diagnostic_description), 13).apply { setPadding(0, dp(12), 0, dp(6)) })
         runDiagnostics = button(R.string.diagnostic_run, Runnable {
             startService(Intent(this, TailService::class.java).setAction("DIAGNOSE"))
         })
-        val runParams = LayoutParams(-1, dp(56))
-        runParams.topMargin = dp(4)
-        runParams.bottomMargin = dp(8)
-        panel.addView(runDiagnostics, runParams)
-        diagnosticSummary = text("", 16)
-        diagnosticSummary.setLineSpacing(dp(4).toFloat(), 1f)
+        panel.addView(runDiagnostics, action())
+        panel.addView(divider())
+        diagnosticSummary = text("", 15)
+        diagnosticSummary.setLineSpacing(dp(6).toFloat(), 1f)
+        diagnosticSummary.setPadding(0, dp(6), 0, dp(10))
+        ViewCompat.setAccessibilityLiveRegion(diagnosticSummary, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
         panel.addView(diagnosticSummary)
-        diagnosticBinary = text("", 13)
+        diagnosticBinary = text("", 12)
         diagnosticBinary.setTypeface(Typeface.MONOSPACE)
         diagnosticBinary.setLineSpacing(dp(2).toFloat(), 1f)
         diagnosticBinary.setTextIsSelectable(true)
-        card(content).addView(diagnosticBinary)
-        val androidPairing = card(content)
-        androidPairing.addView(note(getString(R.string.android_pairing_explanation), 14))
+        diagnosticBinary.setPadding(dp(14), dp(12), dp(14), dp(12))
+        diagnosticBinary.background = rounded(color(content, M.colorSurface), dp(12))
+        group(content, null).addView(diagnosticBinary, LayoutParams(-1, -2).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        val androidPairing = group(content, null)
+        androidPairing.addView(note(getString(R.string.android_pairing_explanation), 13).apply { setPadding(0, dp(12), 0, dp(4)) })
         androidPairing.addView(
             button(R.string.android_pairing_settings, Runnable {
                 val developerOptionsEnabled =
@@ -507,8 +517,8 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: ActivityNotFoundException) {
                     startActivity(Intent(Settings.ACTION_SETTINGS))
                 }
-            }),
-            LayoutParams(-1, dp(56)),
+            }).also { tonal(it) },
+            action(),
         )
     }
 
@@ -623,18 +633,26 @@ class MainActivity : AppCompatActivity() {
         val all = TreeSet<String?>(shell)
         all.addAll(root)
         if (all.isEmpty()) {
-            authorizedHostsList!!.addView(text(getString(R.string.no_authorized_hosts), 16))
+            authorizedHostsList!!.addView(
+                note(getString(R.string.no_authorized_hosts), 14).apply {
+                    setGravity(Gravity.CENTER_HORIZONTAL)
+                    setPadding(0, dp(12), 0, dp(14))
+                },
+                LayoutParams(-1, -2),
+            )
             return
         }
+        var first = true
         for (host in all) {
-            val row = MaterialCardView(this)
-            val rowParams = LayoutParams(-1, -2)
-            rowParams.topMargin = dp(8)
-            val content = column()
-            val address = text(host, 17)
+            if (!first) authorizedHostsList!!.addView(divider())
+            first = false
+            val content = LinearLayout(this)
+            content.setOrientation(LinearLayout.VERTICAL)
+            val address = text(host, 15)
             address.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            address.setPadding(0, dp(10), 0, 0)
             content.addView(address)
-            val shellAccess = MaterialSwitch(this)
+            val shellAccess = switchRow()
             shellAccess.setText(R.string.shell_access)
             shellAccess.setChecked(shell.contains(host))
             shellAccess.setOnCheckedChangeListener(
@@ -642,8 +660,8 @@ class MainActivity : AppCompatActivity() {
                     setHostAccess(host, "shell_hosts", checked)
                 },
             )
-            content.addView(shellAccess, LayoutParams(-1, dp(52)))
-            val rootAccess = MaterialSwitch(this)
+            content.addView(shellAccess, LayoutParams(-1, -2))
+            val rootAccess = switchRow()
             rootAccess.setText(R.string.root_access)
             rootAccess.setChecked(root.contains(host))
             rootAccess.setOnCheckedChangeListener(
@@ -651,9 +669,8 @@ class MainActivity : AppCompatActivity() {
                     setHostAccess(host, "allowed_hosts", checked)
                 },
             )
-            content.addView(rootAccess, LayoutParams(-1, dp(52)))
-            row.addView(content)
-            authorizedHostsList!!.addView(row, rowParams)
+            content.addView(rootAccess, LayoutParams(-1, -2))
+            authorizedHostsList!!.addView(content, LayoutParams(-1, -2))
         }
     }
 
@@ -769,6 +786,9 @@ class MainActivity : AppCompatActivity() {
             val row = MaterialCardView(this)
             val rowParams = LayoutParams(-1, -2)
             rowParams.topMargin = dp(8)
+            row.radius = dp(16).toFloat()
+            row.cardElevation = 0f
+            row.setCardBackgroundColor(color(row, M.colorSurface))
             row.setClickable(candidate!!.userId != selected)
             row.setFocusable(candidate!!.userId != selected)
             row.setStrokeWidth(dp(if (candidate!!.userId == selected) 2 else 1))
@@ -792,11 +812,12 @@ class MainActivity : AppCompatActivity() {
             val labels = LinearLayout(this)
             labels.setOrientation(LinearLayout.VERTICAL)
             labels.setPadding(dp(12), 0, dp(8), 0)
-            val name = text(userLabel(candidate!!.userId), 16)
-            name.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            val name = text(userLabel(candidate!!.userId), 15)
+            name.setTypeface(medium())
             labels.addView(name)
-            val network = text(candidate!!.ip + "  ·  " + candidate!!.iface, 14)
+            val network = note(candidate!!.ip + "  ·  " + candidate!!.iface, 13)
             network.setTypeface(Typeface.MONOSPACE)
+            network.setPadding(0, dp(2), 0, 0)
             labels.addView(network)
             rowContent.addView(labels, LayoutParams(0, -2, 1f))
             val choice = Chip(this)
@@ -860,8 +881,8 @@ class MainActivity : AppCompatActivity() {
         val active: Boolean = code == "LISTENING"
         val busy: Boolean = code == "STARTING" || code == "RETRYING" || code == "STOPPING"
         val backend: Boolean = active || code!!.startsWith("WAITING_") || code == "RETRYING"
-        status!!.setText(R.string.connection)
-        badge!!.setText(if (accessUpdate != null) R.string.state_applying_access else State.label(code))
+        status!!.setText(if (accessUpdate != null) R.string.state_applying_access else State.label(code))
+        badge!!.setText(R.string.technical)
         val icon: Int =
             if (active) R.drawable.ic_shield
             else (if (code!!.startsWith("ERROR_")) R.drawable.ic_error else R.drawable.ic_clock)
@@ -875,6 +896,7 @@ class MainActivity : AppCompatActivity() {
                 else androidx.appcompat.R.attr.colorPrimary,
             )
         shield!!.setColorFilter(color)
+        applyHeroTone(if (code!!.startsWith("ERROR_")) 2 else if (active) 1 else 0)
         progress!!.setVisibility(if (busy || accessUpdate != null) View.VISIBLE else View.GONE)
         val selectedUser =
             getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -1014,10 +1036,14 @@ class MainActivity : AppCompatActivity() {
         return Math.round(value * getResources().getDisplayMetrics().density)
     }
 
-    private fun column(): LinearLayout {
+    // ---- Shared presentation language ("labelled groups") ----
+    // Page: centered column capped at ~640dp. Section label above a quiet filled group.
+    // Rows inside groups are separated by hairline dividers instead of nested cards.
+
+    private fun page(): LinearLayout {
         val box = LinearLayout(this)
         box.setOrientation(LinearLayout.VERTICAL)
-        box.setPadding(dp(20), dp(12), dp(20), dp(24))
+        box.setPadding(gutter, dp(8), gutter, dp(28))
         return box
     }
 
@@ -1027,63 +1053,132 @@ class MainActivity : AppCompatActivity() {
         return view
     }
 
-    private fun card(parent: LinearLayout): LinearLayout {
-        val card = MaterialCardView(this)
+    private fun color(view: View, attr: Int): Int = MaterialColors.getColor(view, attr)
+
+    private fun medium(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private fun rounded(fill: Int, radius: Int): GradientDrawable {
+        val shape = GradientDrawable()
+        shape.cornerRadius = radius.toFloat()
+        shape.setColor(fill)
+        return shape
+    }
+
+    private fun overline(value: String?): MaterialTextView {
+        val t = MaterialTextView(this)
+        t.setText(value)
+        t.setTextSize(13f)
+        t.setTypeface(medium())
+        t.letterSpacing = 0.04f
+        t.setTextColor(color(t, androidx.appcompat.R.attr.colorPrimary))
+        t.setPadding(dp(4), dp(22), dp(4), dp(8))
+        ViewCompat.setAccessibilityHeading(t, true)
+        return t
+    }
+
+    private fun group(parent: LinearLayout, title: String?): LinearLayout {
+        if (title != null) parent.addView(overline(title), LayoutParams(-1, -2))
+        val card = MaterialCardView(this, null, M.materialCardViewFilledStyle)
+        card.radius = dp(20).toFloat()
         val lp = LayoutParams(-1, -2)
-        lp.bottomMargin = dp(16)
+        if (title == null) lp.topMargin = dp(14)
         parent.addView(card, lp)
-        val inside = column()
+        val inside = LinearLayout(this)
+        inside.setOrientation(LinearLayout.VERTICAL)
+        inside.setPadding(dp(16), dp(2), dp(16), dp(10))
         card.addView(inside)
         return inside
+    }
+
+    private fun applyHeroTone(tone: Int) {
+        val card = hero ?: return
+        val background = when (tone) {
+            2 -> M.colorErrorContainer
+            1 -> M.colorPrimaryContainer
+            else -> M.colorSecondaryContainer
+        }
+        val foreground = when (tone) {
+            2 -> M.colorOnErrorContainer
+            1 -> M.colorOnPrimaryContainer
+            else -> M.colorOnSecondaryContainer
+        }
+        card.setCardBackgroundColor(color(card, background))
+        status?.setTextColor(color(card, foreground))
     }
 
     private fun text(value: String?, size: Int): MaterialTextView {
         val t = MaterialTextView(this)
         t.setText(value)
         t.setTextSize(size.toFloat())
-        t.setPadding(0, dp(6), 0, dp(10))
-        return t
-    }
-
-    private fun heading(value: String?): MaterialTextView {
-        val t = text(value, 18)
-        t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        t.setPadding(0, dp(10), 0, dp(4))
+        t.setLineSpacing(0f, 1.15f)
+        t.setPadding(0, dp(4), 0, dp(4))
         return t
     }
 
     private fun note(value: String?, size: Int): MaterialTextView {
         val t = text(value, size)
-        t.setTextColor(
-            MaterialColors.getColor(t, com.google.android.material.R.attr.colorOnSurfaceVariant),
-        )
-        t.setLineSpacing(dp(2).toFloat(), 1f)
+        t.setTextColor(color(t, M.colorOnSurfaceVariant))
+        t.setLineSpacing(0f, 1.25f)
+        t.setPadding(0, dp(2), 0, dp(10))
         return t
     }
 
     private fun divider(): View {
         val line = View(this)
-        line.setBackgroundColor(
-            MaterialColors.getColor(line, com.google.android.material.R.attr.colorOutlineVariant),
-        )
+        line.setBackgroundColor(color(line, M.colorOutlineVariant))
         line.setLayoutParams(
             LayoutParams(-1, Math.max(1, dp(1))).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(8)
+                topMargin = dp(6)
+                bottomMargin = dp(6)
             },
         )
         return line
     }
 
-    private fun spacedAction(): LayoutParams {
-        val lp = LayoutParams(-1, dp(56))
-        lp.bottomMargin = dp(8)
+    private fun switchRow(): MaterialSwitch {
+        val s = MaterialSwitch(this)
+        s.setTextSize(15f)
+        s.minHeight = dp(52)
+        s.setPadding(0, dp(4), 0, dp(4))
+        s.setSwitchPadding(dp(16))
+        return s
+    }
+
+    /** Full-width action with natural height so long or large-scaled labels wrap instead of clipping. */
+    private fun action(): LayoutParams {
+        val lp = LayoutParams(-1, -2)
+        lp.topMargin = dp(6)
+        lp.bottomMargin = dp(6)
         return lp
     }
 
-    private fun button(label: Int, action: Runnable): MaterialButton {
-        val b = MaterialButton(this)
+    private fun spacedAction(): LayoutParams {
+        val lp = LayoutParams(-1, -2)
+        lp.topMargin = dp(2)
+        lp.bottomMargin = dp(2)
+        return lp
+    }
+
+    private fun tonal(b: MaterialButton) {
+        val disabled = color(b, M.colorOnSurface)
+        val states = arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf())
+        b.backgroundTintList = ColorStateList(
+            states,
+            intArrayOf(ColorUtils.setAlphaComponent(disabled, 31), color(b, M.colorSecondaryContainer)),
+        )
+        b.setTextColor(
+            ColorStateList(
+                states,
+                intArrayOf(ColorUtils.setAlphaComponent(disabled, 97), color(b, M.colorOnSecondaryContainer)),
+            ),
+        )
+    }
+
+    private fun button(label: Int, action: Runnable, styleAttr: Int = 0): MaterialButton {
+        val b =
+            if (styleAttr == 0) MaterialButton(this) else MaterialButton(this, null, styleAttr)
         b.setText(label)
+        b.minHeight = dp(52)
         b.setOnClickListener(android.view.View.OnClickListener { v: View? -> action.run() })
         return b
     }
