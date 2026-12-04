@@ -13,7 +13,7 @@
   <string name="connection">接続</string>
   <string name="settings">設定</string>
   <string name="diagnostics">診断</string>
-  <string name="diagnostic_description">root権限、使用中のADBファイル、選択したユーザーのTailscale接続を調べます。待受を再起動せずに確認できます。</string>
+  <string name="diagnostic_description">root権限、使用中のADBファイル、選択したユーザーのTailscale接続を調べます。待受は再起動しません。</string>
   <string name="diagnostic_run">診断を実行</string>
   <string name="diagnostic_backend">待受：%1$s</string>
   <string name="diagnostic_system">%1$s・Android API %2$d</string>
@@ -52,7 +52,7 @@
   <string name="shell_pending">shell許可待ち</string>
   <string name="authorized_hosts">許可済みホスト</string>
   <string name="auth_require_paired_key">Androidで許可したADB鍵も要求する</string>
-  <string name="auth_require_paired_key_explanation">オンにすると、Tailscale接続元の許可に加えて、Androidに登録済みのADB鍵が必要です。待受を停止しているときに変更できます。</string>
+  <string name="auth_require_paired_key_explanation">Tailscale接続元の許可に加え、Androidに登録済みのADB鍵を要求します。変更は待受の停止中のみ可能です。</string>
   <string name="android_pairing_settings">Androidの設定を開く</string>
   <string name="android_pairing_explanation">開発者向けオプションの「ワイヤレスデバッグ」でペア設定コードやQRコードを使えます。オプションが隠れている場合は端末情報でビルド番号を7回タップします。標準の接続はAndroidが管理します。</string>
   <string name="authorized_hosts_explanation">保存したTailscale IPごとに権限を管理します。shellをオフにするとrootも失効し、rootをオンにするとshellも有効になります。</string>
@@ -62,7 +62,7 @@
   <string name="auto_start_explanation">Androidの通常起動とソフトリブートの完了後にTail ADBを開始します。rootが利用できない場合は安全に停止してエラーを表示し、バックグラウンドで繰り返し要求しません。</string>
   <string name="tailscale_user">使用するTailscale VPN</string>
   <string name="choose_tailscale_user">Androidユーザーを選択</string>
-  <string name="tailscale_user_explanation">現在のAndroidユーザーが初期値です。仕事用プロファイルなど別のユーザーでTailscaleを動かしている場合は、そのユーザーを選択できます。</string>
+  <string name="tailscale_user_explanation">初期値は現在のAndroidユーザーです。仕事用プロファイルなど別ユーザーでTailscaleを使う場合はそのユーザーを選びます。</string>
   <string name="tailscale_profile">Tailscale</string>
   <string name="current_user">現在のユーザー · %1$d</string>
   <string name="other_user">%1$s · %2$d</string>
