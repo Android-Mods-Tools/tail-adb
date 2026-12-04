@@ -318,7 +318,7 @@ class MainActivity : AppCompatActivity() {
                 androidx.appcompat.R.attr.borderlessButtonStyle,
             )
         companionCopy!!.setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
-        address.addView(companionCopy, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        address.addView(companionCopy, spacedAction())
         val access = group(connection!!, getString(R.string.connected_host))
         peerState = text("—", 15)
         peerState!!.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
@@ -1097,13 +1097,19 @@ class MainActivity : AppCompatActivity() {
             1 -> M.colorPrimaryContainer
             else -> M.colorSecondaryContainer
         }
-        val foreground = when (tone) {
-            2 -> M.colorOnErrorContainer
-            1 -> M.colorOnPrimaryContainer
-            else -> M.colorOnSecondaryContainer
+        // Tinted surface + accent outline instead of a full-strength container fill, so the
+        // primary/outlined buttons and disabled labels inside the panel stay legible.
+        val accent = when (tone) {
+            2 -> color(card, android.R.attr.colorError)
+            1 -> color(card, androidx.appcompat.R.attr.colorPrimary)
+            else -> color(card, M.colorOnSurface)
         }
-        card.setCardBackgroundColor(color(card, background))
-        status?.setTextColor(color(card, foreground))
+        card.setCardBackgroundColor(
+            ColorUtils.blendARGB(color(card, M.colorSurface), color(card, background), 0.42f),
+        )
+        card.strokeWidth = if (tone == 0) 0 else dp(1)
+        card.setStrokeColor(ColorUtils.setAlphaComponent(accent, 0x73))
+        status?.setTextColor(accent)
     }
 
     private fun text(value: String?, size: Int): MaterialTextView {
@@ -1152,10 +1158,12 @@ class MainActivity : AppCompatActivity() {
         return lp
     }
 
+    /** Text-button row: pulled left by the button's 12dp inner padding so labels align with body text. */
     private fun spacedAction(): LayoutParams {
         val lp = LayoutParams(-1, -2)
         lp.topMargin = dp(2)
         lp.bottomMargin = dp(2)
+        lp.marginStart = -dp(12)
         return lp
     }
 
