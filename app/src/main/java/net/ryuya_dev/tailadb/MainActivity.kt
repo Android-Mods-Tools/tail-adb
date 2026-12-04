@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.Process
@@ -29,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.OnApplyWindowInsetsListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -44,7 +47,9 @@ import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener
+import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -93,6 +98,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var diagnosticBinary: MaterialTextView
     private lateinit var runDiagnostics: MaterialButton
     private lateinit var requirePairedKey: MaterialSwitch
+    private var hero: MaterialCardView? = null
+    private var gutter: Int = 0
     private var registered: Boolean = false
     private var renderingAccess: Boolean = false
     private var statusRefresh: StatusRefreshLoop? = null
@@ -107,14 +114,25 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(saved: Bundle?) {
         DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(saved)
+        val config = getResources().getConfiguration()
+        // Wide or landscape windows use a side rail so the scroll area keeps its height.
+        val wide = config.screenWidthDp >= 600 || config.screenWidthDp > config.screenHeightDp
+        val usableWidth = config.screenWidthDp - (if (wide) 80 else 0)
+        gutter = dp(Math.max(16, (usableWidth - 640) / 2))
         root = LinearLayout(this)
         root!!.setOrientation(LinearLayout.VERTICAL)
+        val nav: NavigationBarView = if (wide) NavigationRailView(this) else BottomNavigationView(this)
+        nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+        val body = LinearLayout(this)
+        body.setOrientation(LinearLayout.HORIZONTAL)
         ViewCompat.setOnApplyWindowInsetsListener(
             root,
             OnApplyWindowInsetsListener { v: View?, insets: WindowInsetsCompat? ->
                 val bars = insets!!.getInsets(Type.systemBars() or Type.displayCutout())
-                v!!.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets!!
+                v!!.setPadding(bars.left, bars.top, bars.right, 0)
+                if (wide) body.setPadding(0, 0, 0, bars.bottom)
+                else nav.setPadding(0, 0, 0, bars.bottom)
+                WindowInsetsCompat.CONSUMED
             },
         )
         setContentView(root)
@@ -124,14 +142,21 @@ class MainActivity : AppCompatActivity() {
         controller.setAppearanceLightNavigationBars(light)
         val toolbar = MaterialToolbar(this)
         toolbar.setTitle(R.string.app_name)
-        root!!.addView(toolbar, LayoutParams(-1, dp(64)))
+        root!!.addView(toolbar, LayoutParams(-1, dp(if (wide) 52 else 60)))
         val content = FrameLayout(this)
-        root!!.addView(content, LayoutParams(-1, 0, 1f))
+        if (wide) {
+            (nav as NavigationRailView).menuGravity = Gravity.CENTER
+            body.addView(nav, LayoutParams(-2, -1))
+            body.addView(content, LayoutParams(0, -1, 1f))
+            root!!.addView(body, LayoutParams(-1, 0, 1f))
+        } else {
+            root!!.addView(content, LayoutParams(-1, 0, 1f))
+        }
         connectScroll = scroll()
         settingsScroll = scroll()
         diagnosticsScroll = scroll()
-        connection = column()
-        settings = column()
+        connection = page()
+        settings = page()
         connectScroll!!.addView(requireNotNull(connection))
         settingsScroll!!.addView(requireNotNull(settings))
         content.addView(connectScroll)
@@ -142,11 +167,10 @@ class MainActivity : AppCompatActivity() {
         buildConnection()
         buildSettings()
         buildDiagnostics()
-        val nav = BottomNavigationView(this)
         nav.getMenu().add(0, 1, 0, R.string.connection).setIcon(R.drawable.ic_terminal)
         nav.getMenu().add(0, 2, 1, R.string.settings).setIcon(R.drawable.ic_shield)
         nav.getMenu().add(0, 3, 2, R.string.diagnostics).setIcon(R.drawable.ic_terminal)
-        root!!.addView(nav, LayoutParams(-1, -2))
+        if (!wide) root!!.addView(nav, LayoutParams(-1, -2))
         nav.setOnItemSelectedListener(
             OnItemSelectedListener { item: MenuItem? ->
                 connectScroll!!.setVisibility(
@@ -167,23 +191,77 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildConnection() {
-        val panel = card(connection!!)
+        // Status hero: the true state label leads; the primary listener controls live with it.
+        val heroCard = MaterialCardView(this)
+        heroCard.radius = dp(24).toFloat()
+        heroCard.strokeWidth = 0
+        heroCard.cardElevation = 0f
+        hero = heroCard
+        connection!!.addView(heroCard, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        val panel = LinearLayout(this)
+        panel.setOrientation(LinearLayout.VERTICAL)
+        panel.setPadding(dp(20), dp(18), dp(20), dp(18))
+        heroCard.addView(panel)
+        val head = LinearLayout(this)
+        head.setOrientation(LinearLayout.HORIZONTAL)
+        head.setGravity(Gravity.CENTER_VERTICAL)
         shield = ImageView(this)
         shield!!.setImageResource(R.drawable.ic_shield)
         shield!!.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO)
-        panel.addView(shield, LayoutParams(dp(64), dp(64)))
-        status = text("", 24)
-        panel.addView(status)
+        shield!!.setPadding(dp(11), dp(11), dp(11), dp(11))
+        shield!!.background = rounded(color(heroCard, M.colorSurface), dp(24))
+        head.addView(shield, LayoutParams(dp(48), dp(48)))
+        val headText = LinearLayout(this)
+        headText.setOrientation(LinearLayout.VERTICAL)
+        headText.setPadding(dp(16), 0, dp(4), 0)
+        status = text("", 19)
+        status!!.setTypeface(medium())
+        ViewCompat.setAccessibilityLiveRegion(requireNotNull(status), ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
+        headText.addView(status)
         badge = Chip(this)
         badge!!.setClickable(false)
         badge!!.setCheckable(false)
-        panel.addView(badge)
+        badge!!.isChipIconVisible = false
+        badge!!.chipStrokeWidth = 0f
+        badge!!.chipBackgroundColor = ColorStateList.valueOf(color(heroCard, M.colorSurface))
+        badge!!.textSize = 13f
+        headText.addView(badge, LayoutParams(-2, -2))
+        head.addView(headText, LayoutParams(0, -2, 1f))
         progress = CircularProgressIndicator(this)
         progress!!.setIndeterminate(true)
-        panel.addView(progress, LayoutParams(dp(32), dp(32)))
-        panel.addView(text(getString(R.string.instructions), 16))
-        networkUser = text("", 16)
-        panel.addView(networkUser)
+        progress!!.indicatorSize = dp(24)
+        progress!!.trackThickness = dp(3)
+        head.addView(progress, LayoutParams(-2, -2))
+        panel.addView(head, LayoutParams(-1, -2))
+        vpnCandidatesCard = MaterialCardView(this)
+        vpnCandidatesCard!!.radius = dp(20).toFloat()
+        vpnCandidatesCard!!.strokeWidth = 0
+        vpnCandidatesCard!!.cardElevation = 0f
+        vpnCandidatesCard!!.setCardBackgroundColor(color(heroCard, M.colorTertiaryContainer))
+        val candidatesParams = LayoutParams(-1, -2)
+        candidatesParams.topMargin = dp(12)
+        val candidatesContent = LinearLayout(this)
+        candidatesContent.setOrientation(LinearLayout.VERTICAL)
+        candidatesContent.setPadding(dp(16), dp(14), dp(16), dp(16))
+        vpnCandidatesCard!!.addView(candidatesContent)
+        vpnCandidatesTitle = text("", 16)
+        vpnCandidatesTitle!!.setTypeface(medium())
+        vpnCandidatesTitle!!.setTextColor(color(heroCard, M.colorOnTertiaryContainer))
+        candidatesContent.addView(vpnCandidatesTitle)
+        vpnCandidatesMessage = text("", 14)
+        vpnCandidatesMessage!!.setTextColor(color(heroCard, M.colorOnTertiaryContainer))
+        vpnCandidatesMessage!!.setPadding(0, dp(4), 0, dp(4))
+        candidatesContent.addView(vpnCandidatesMessage)
+        vpnCandidatesList = LinearLayout(this)
+        vpnCandidatesList!!.setOrientation(LinearLayout.VERTICAL)
+        candidatesContent.addView(vpnCandidatesList, LayoutParams(-1, -2))
+        vpnCandidatesCard!!.setVisibility(View.GONE)
+        connection!!.addView(vpnCandidatesCard, candidatesParams)
+        val network = group(connection!!, getString(R.string.tailscale_user))
+        networkUser = text("", 15)
+        networkUser!!.setPadding(0, dp(12), 0, dp(4))
+        networkUser!!.setLineSpacing(0f, 1.2f)
+        network.addView(networkUser)
         verifyNetwork =
             button(
                 R.string.verify_network,
@@ -191,28 +269,16 @@ class MainActivity : AppCompatActivity() {
                     startService(Intent(this, TailService::class.java).setAction("VERIFY_NETWORK"))
                 },
             )
-        panel.addView(verifyNetwork, LayoutParams(-1, dp(56)))
-        vpnCandidatesCard = MaterialCardView(this)
-        val candidatesParams = LayoutParams(-1, -2)
-        candidatesParams.bottomMargin = dp(16)
-        connection!!.addView(vpnCandidatesCard, candidatesParams)
-        val candidatesContent = column()
-        vpnCandidatesCard!!.addView(candidatesContent)
-        vpnCandidatesTitle = text("", 20)
-        vpnCandidatesTitle!!.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        candidatesContent.addView(vpnCandidatesTitle)
-        vpnCandidatesMessage = text("", 14)
-        candidatesContent.addView(vpnCandidatesMessage)
-        vpnCandidatesList = LinearLayout(this)
-        vpnCandidatesList!!.setOrientation(LinearLayout.VERTICAL)
-        candidatesContent.addView(vpnCandidatesList, LayoutParams(-1, -2))
-        vpnCandidatesCard!!.setVisibility(View.GONE)
-        val address = card(connection!!)
-        address.addView(text(getString(R.string.endpoint), 16))
-        endpoint = text("", 18)
+        tonal(requireNotNull(verifyNetwork))
+        network.addView(verifyNetwork, action())
+        val address = group(connection!!, getString(R.string.endpoint))
+        address.addView(note(getString(R.string.instructions), 14).apply { setPadding(0, dp(12), 0, dp(10)) })
+        endpoint = text("", 15)
         endpoint!!.setTypeface(Typeface.MONOSPACE)
         endpoint!!.setTextIsSelectable(true)
-        address.addView(endpoint)
+        endpoint!!.setPadding(dp(14), dp(12), dp(14), dp(12))
+        endpoint!!.background = rounded(color(heroCard, M.colorSurface), dp(12))
+        address.addView(endpoint, LayoutParams(-1, -2))
         copy =
             button(
                 R.string.copy,
@@ -226,8 +292,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
             )
-        address.addView(copy)
-        address.addView(text(getString(R.string.companion_note), 14))
+        tonal(requireNotNull(copy))
+        address.addView(copy, action())
+        address.addView(divider())
+        address.addView(note(getString(R.string.companion_note), 13).apply { setPadding(0, dp(6), 0, dp(2)) })
         companionCopy =
             button(
                 R.string.companion_copy,
@@ -247,28 +315,31 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
             )
-        address.addView(companionCopy)
-        val access = card(connection!!)
-        access.addView(text(getString(R.string.connected_host), 16))
-        peerState = text("—", 18)
-        peerState!!.setTypeface(Typeface.MONOSPACE)
+        companionCopy = restyle(requireNotNull(companionCopy), androidx.appcompat.R.attr.borderlessButtonStyle)
+        companionCopy!!.setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
+        address.addView(companionCopy, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        val access = group(connection!!, getString(R.string.connected_host))
+        peerState = text("—", 15)
+        peerState!!.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        peerState!!.setPadding(0, dp(14), 0, dp(8))
         access.addView(peerState)
-        shellToggle = MaterialSwitch(this)
+        access.addView(divider())
+        shellToggle = switchRow()
         shellToggle!!.setText(R.string.shell_access)
         shellToggle!!.setOnCheckedChangeListener(
             OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                 if (!renderingAccess) setCurrentPeerAccess("shell_hosts", checked)
             },
         )
-        access.addView(shellToggle, LayoutParams(-1, dp(56)))
-        rootToggle = MaterialSwitch(this)
+        access.addView(shellToggle, LayoutParams(-1, -2))
+        rootToggle = switchRow()
         rootToggle!!.setText(R.string.root_access)
         rootToggle!!.setOnCheckedChangeListener(
             OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                 if (!renderingAccess) setCurrentPeerAccess("allowed_hosts", checked)
             },
         )
-        access.addView(rootToggle, LayoutParams(-1, dp(56)))
+        access.addView(rootToggle, LayoutParams(-1, -2))
         portLayout = TextInputLayout(this)
         portLayout!!.setHint(getString(R.string.port))
         portLayout!!.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE)
@@ -278,7 +349,7 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("port", 5555).toString(),
         )
         portLayout!!.addView(port)
-        connection!!.addView(portLayout, LayoutParams(-1, -2))
+        panel.addView(portLayout, LayoutParams(-1, -2).apply { topMargin = dp(18) })
         start =
             button(
                 R.string.start,
@@ -300,13 +371,18 @@ class MainActivity : AppCompatActivity() {
                     render()
                 },
             )
-        connection!!.addView(start, LayoutParams(-1, dp(56)))
         stop =
             button(
                 R.string.stop,
                 Runnable { startService(Intent(this, TailService::class.java).setAction("STOP")) },
             )
-        connection!!.addView(stop, LayoutParams(-1, dp(56)))
+        stop = restyle(requireNotNull(stop), M.materialButtonOutlinedStyle)
+        val controls = LinearLayout(this)
+        controls.setOrientation(LinearLayout.HORIZONTAL)
+        controls.setBaselineAligned(false)
+        controls.addView(start, LayoutParams(0, -2, 1.4f).apply { marginEnd = dp(6) })
+        controls.addView(stop, LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
+        panel.addView(controls, LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
     private fun buildSettings() {
