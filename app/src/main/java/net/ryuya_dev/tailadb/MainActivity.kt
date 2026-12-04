@@ -1100,7 +1100,9 @@ class MainActivity : AppCompatActivity() {
         // Tinted surface + accent outline instead of a full-strength container fill, so the
         // primary/outlined buttons and disabled labels inside the panel stay legible.
         val accent = when (tone) {
-            2 -> color(card, android.R.attr.colorError)
+            // Material's theme-aware error role (dark red in light, light pink in dark);
+            // the framework android:colorError is a fixed orange that fails contrast on the light tint.
+            2 -> color(card, androidx.appcompat.R.attr.colorError)
             1 -> color(card, androidx.appcompat.R.attr.colorPrimary)
             else -> color(card, M.colorOnSurface)
         }
