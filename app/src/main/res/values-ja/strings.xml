@@ -47,6 +47,9 @@
   <string name="connected_host">現在のADB接続元</string>
   <string name="shell_access">ADB shell接続を許可</string>
   <string name="root_access">root昇格を許可</string>
+  <string name="root_access_confirm_title">root権限を許可しますか？</string>
+  <string name="root_access_confirm_message">ADB接続元 %1$s がsuを使用できるようになります。shell接続も許可し、Tail ADBの待受を再起動します。</string>
+  <string name="root_access_confirm_button">root権限を許可</string>
   <string name="root_enabled">root許可済み</string>
   <string name="shell_only">shellのみ</string>
   <string name="shell_pending">shell許可待ち</string>

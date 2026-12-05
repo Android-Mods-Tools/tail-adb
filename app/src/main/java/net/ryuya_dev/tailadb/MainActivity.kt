@@ -337,7 +337,14 @@ class MainActivity : AppCompatActivity() {
         rootToggle!!.setText(R.string.root_access)
         rootToggle!!.setOnCheckedChangeListener(
             OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
-                if (!renderingAccess) setCurrentPeerAccess("allowed_hosts", checked)
+                if (!renderingAccess) {
+                    if (checked) {
+                        val peer = State.prefs(this)!!.getString("peer", "")
+                        confirmRootAccess(peer) { setHostAccess(peer, "allowed_hosts", true) }
+                    } else {
+                        setCurrentPeerAccess("allowed_hosts", false)
+                    }
+                }
             },
         )
         access.addView(rootToggle, LayoutParams(-1, -2))
@@ -603,6 +610,18 @@ class MainActivity : AppCompatActivity() {
         setHostAccess(peer, preference, allowed)
     }
 
+    private fun confirmRootAccess(peer: String?, grant: () -> Unit) {
+        // Restore the saved state while the confirmation is open.
+        render()
+        if (peer == null || TextCompatibility.isBlank(peer)) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.root_access_confirm_title)
+            .setMessage(getString(R.string.root_access_confirm_message, peer))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.root_access_confirm_button) { _, _ -> grant() }
+            .show()
+    }
+
     private fun setHostAccess(peer: String?, preference: String, allowed: Boolean) {
         val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
         val saved = preferences.getString(preference, "")
@@ -666,7 +685,9 @@ class MainActivity : AppCompatActivity() {
             rootAccess.setChecked(root.contains(host))
             rootAccess.setOnCheckedChangeListener(
                 OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
-                    setHostAccess(host, "allowed_hosts", checked)
+                    if (checked) confirmRootAccess(host) {
+                        setHostAccess(host, "allowed_hosts", true)
+                    } else setHostAccess(host, "allowed_hosts", false)
                 },
             )
             content.addView(rootAccess, LayoutParams(-1, -2))

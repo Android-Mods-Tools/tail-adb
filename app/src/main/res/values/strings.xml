@@ -47,6 +47,9 @@
   <string name="connected_host">Current ADB host</string>
   <string name="shell_access">Allow ADB shell</string>
   <string name="root_access">Allow root elevation</string>
+  <string name="root_access_confirm_title">Allow root access?</string>
+  <string name="root_access_confirm_message">The ADB host %1$s will be able to use su. This also enables shell access and restarts the Tail ADB listener.</string>
+  <string name="root_access_confirm_button">Allow root access</string>
   <string name="root_enabled">root allowed</string>
   <string name="shell_only">shell only</string>
   <string name="shell_pending">waiting for shell approval</string>
