@@ -13,8 +13,7 @@ import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.textview.MaterialTextView
-import java.nio.charset.StandardCharsets
-import kotlin.math.round
+import java.io.IOException
 
 class LicensesActivity : AppCompatActivity() {
     override fun onCreate(saved: Bundle?) {
@@ -49,6 +48,7 @@ class LicensesActivity : AppCompatActivity() {
         val toolbar = MaterialToolbar(this)
         toolbar.setTitle(R.string.licenses)
         toolbar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material)
+        toolbar.setNavigationContentDescription(R.string.license_reader_back)
         toolbar.setNavigationOnClickListener(OnClickListener { v: View? -> finish() })
         root.addView(toolbar)
         val scroll = NestedScrollView(this)
@@ -61,11 +61,29 @@ class LicensesActivity : AppCompatActivity() {
         text.setPadding(padding, padding, padding, padding)
         scroll.addView(text, android.view.ViewGroup.LayoutParams(-1, -2))
         try {
-            text.setText(
-                String(getAssets().open("LICENSES.txt").readAllBytes(), StandardCharsets.UTF_8)
-            )
-        } catch (e: Exception) {
-            text.setText(e.javaClass.getSimpleName())
+            val original = assets.open("LICENSES.txt").bufferedReader().use { it.readText() }
+            text.text = original
+            toolbar.menu.add(android.R.string.copy).setOnMenuItemClickListener {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    ?.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.licenses), original))
+                true
+            }
+            scroll.post { scroll.scrollTo(0, saved?.getInt(SCROLL) ?: 0) }
+        } catch (_: IOException) {
+            text.setText(R.string.license_reader_error)
         }
+        reader = scroll
+        ViewCompat.requestApplyInsets(frame)
+    }
+
+    private var reader: NestedScrollView? = null
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(SCROLL, reader?.scrollY ?: 0)
+        super.onSaveInstanceState(outState)
+    }
+
+    private companion object {
+        const val SCROLL = "licenseScroll"
     }
 }

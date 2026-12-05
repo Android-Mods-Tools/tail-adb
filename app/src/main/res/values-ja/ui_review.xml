@@ -1,0 +1,5 @@
+<resources>
+    <string name="root_details_guidance">root管理アプリでTail ADBへの権限を許可し、ここへ戻ってADBを開始してください。</string>
+    <string name="license_reader_back">戻る</string>
+    <string name="license_reader_error">ライセンス文書を読み込めませんでした。</string>
+</resources>

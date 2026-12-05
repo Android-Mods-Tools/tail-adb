@@ -986,7 +986,14 @@ class MainActivity : AppCompatActivity() {
                 MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.technical)
                     .setMessage(
-                        code + (if (detail.isNullOrBlank()) "" else "\n\n" + detail),
+                        buildString {
+                            if (code == "ERROR_ROOT") {
+                                append(getString(R.string.root_details_guidance))
+                                append("\n\n")
+                            }
+                            append(code)
+                            if (!detail.isNullOrBlank()) append("\n\n").append(detail)
+                        },
                     )
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
