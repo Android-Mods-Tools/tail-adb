@@ -32,7 +32,7 @@ Automatic startup after device boot can be switched on or off in settings. The d
 
 ## Requirements
 
-Physical-device validation covers Galaxy S26 Ultra `SM-S948Q` on Android 17 / One UI 9 (`CP2A.260605.016.S948QOPU1BZI9`, with supported Mainline ADB versions). Version 0.2.15 also attempts startup with the factory ADB pair from that ROM.
+Supports Android 16 (API 36) and later, checking compatibility with supported Mainline ADB or factory ADB binaries at startup.
 
 arrows We2 Plus `M08` on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) uses the same startup and host-approval workflow. [Device validation (Japanese)](docs/compatibility/arrows-m08.md)
 
@@ -53,7 +53,7 @@ Download the latest release APK from [GitHub Releases](https://github.com/Androi
 adb install -r TailAdb-VERSION-release.apk
 ```
 
-Root permission is requested automatically on first launch. If denied, the app shows an error; approve Tail ADB in your root manager.
+Root permission is requested automatically on first launch. If denied, the app shows an error with guidance; allow root access for Tail ADB in your root manager, then return and start ADB again.
 
 ## Usage
 
@@ -70,13 +70,13 @@ adb connect 100.64.0.10:5555
 
 This is an example address; use the address displayed by your app.
 
-A first-time host is `unauthorized`, and its Tailscale IP appears as awaiting shell permission. Enable **Allow ADB shell connection** to safely restart the dedicated listener and admit the host. Every newly connected session starts with:
+A first-time host is `unauthorized`, and its Tailscale IP appears as awaiting shell permission. Enable **Allow ADB shell** to safely restart the dedicated listener and admit the host. Every newly connected session starts with:
 
 ```text
 uid=2000(shell) ... context=u:r:shell:s0
 ```
 
-Enable **Allow root escalation** only for hosts that need root, then use `su -c <command>` inside ADB shell. Disabling root preserves shell access. Disabling shell also revokes root access. Review and edit saved grants under **Approved hosts** in settings.
+Enable **Allow root elevation** only for hosts that need root, confirm the prompt, and then use `su -c <command>` inside ADB shell. Enabling root also enables shell access and restarts the dedicated listener. Disabling root preserves shell access. Disabling shell also revokes root access. Review and edit saved grants under **Authorized hosts** in settings.
 
 Enable **Also require an Android-approved ADB key** to require both Tail ADB host approval and a key already saved by Android. Host approval remains the default. For Android wireless debugging with a pairing code or QR code, open Developer options from Diagnostics. Android manages that connection and its permissions separately.
 
@@ -90,7 +90,7 @@ Version 0.2.8 reduces idle work by lengthening checks while state is stable. Net
 
 Version 0.2.7 improves incorrectly reported authentication failures for approved PCs. If another PC is active, the new connection waits without interrupting it and takes over after disconnection.
 
-Use **Check Tailscale connection for selected user** on the connection screen to verify that the configured Android user's Tailscale is connected. It distinguishes connection in another user only, disconnection, and failed verification. This check changes neither the destination nor permissions.
+Use **Check selected user's Tailscale connection** on the connection screen to verify that the configured Android user's Tailscale is connected. It distinguishes connection in another user only, disconnection, and failed verification. This check changes neither the destination nor permissions.
 
 A network change preserves an active ADB session if the same Tailscale connection remains valid. Loss of the VPN closes the listener; retries are spaced out until connectivity returns. Commands running during an outage are not guaranteed to continue.
 

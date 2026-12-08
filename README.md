@@ -32,7 +32,7 @@ Tail ADBは、root化したAndroid端末にTailscale経由だけで接続でき�
 
 ## 対応環境
 
-実機で確認した環境はGalaxy S26 Ultra `SM-S948Q`のAndroid 17 / One UI 9（`CP2A.260605.016.S948QOPU1BZI9`、対応するMainline ADB搭載）です。0.2.15以降は、同じROMに付属するADB本体でも起動時の互換性確認に進みます。
+Android 16（API 36）以降で動作し、対応する Mainline ADB や端末付属の ADB 構成の互換性を起動時に確認します。
 
 arrows We2 Plus `M08` のAndroid 16（`W1VH36H.80-34-2-2-1-12-4`）でも、Galaxyと同じ開始・ホスト許可の手順を使えます。[実機確認の範囲](docs/compatibility/arrows-m08.md)
 
@@ -53,7 +53,7 @@ Xposed、LSPosed、Vectorのスコープ設定は不要です。Tail ADBはroot�
 adb install -r TailAdb-VERSION-release.apk
 ```
 
-初回起動時にroot権限を自動で要求します。拒否されている場合は画面にエラーを表示するため、root管理アプリでTail ADBを許可してください。
+初回起動時にroot権限を自動で要求します。拒否されている場合はエラーと許可手順の案内を表示するため、root管理アプリでTail ADBを許可してから戻ってADBを開始してください。
 
 ## 使い方
 
@@ -76,7 +76,7 @@ adb connect 100.64.0.10:5555
 uid=2000(shell) ... context=u:r:shell:s0
 ```
 
-rootが必要なホストだけ「root昇格を許可」をオンにし、ADB shellで`su -c <command>`を実行します。rootをオフにしてもshell許可は維持されます。shellをオフにするとroot許可も同時に失効します。保存した許可は設定タブの「許可済みホスト」から確認・変更できます。
+rootが必要なホストだけ「root昇格を許可」をオンにし、確認ダイアログで許可してからADB shellで`su -c <command>`を実行します。rootをオンにするとshell許可も有効になり、専用待受が再起動されます。rootをオフにしてもshell許可は維持されます。shellをオフにするとroot許可も同時に失効します。保存した許可は設定タブの「許可済みホスト」から確認・変更できます。
 
 「Androidで許可したADB鍵も要求する」をオンにすると、Tail ADBのホスト許可とAndroidに登録したADB鍵の両方が必要です。初期設定は従来どおりホスト許可です。Android標準のコード・QRペア設定は診断タブから開発者向けオプションを開いて使えます。標準のワイヤレスデバッグはAndroid側の認証と権限で動きます。
 
