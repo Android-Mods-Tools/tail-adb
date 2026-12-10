@@ -25,8 +25,21 @@ android {
         applicationId = "net.ryuya_dev.tailadb"
         minSdk = 36
         targetSdk = 37
-        versionCode = 29
-        versionName = "0.2.27"
+        versionCode = 30
+        versionName = "0.2.28"
+        ndk {
+            // 64bit arm64-v8a 実機専用のため x86_64 バイナリを除外して APK を軽量化
+            abiFilters += "arm64-v8a"
+        }
+    }
+    androidResources {
+        // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja")
+    }
+    dependenciesInfo {
+        // Play ストア向け依存メタデータを APK / Bundle に含めない
+        includeInApk = false
+        includeInBundle = false
     }
     signingConfigs {
         if (!distribution.isEmpty)
@@ -40,7 +53,13 @@ android {
     buildTypes {
         release {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            vcsInfo { include = false }
             signingConfig = signingConfigs.findByName("distribution")
         }
     }
@@ -49,7 +68,26 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs {
+            // nativeLibraryDir へ展開した libtailadb_*.so 実行バイナリを直接起動するため必須維持
+            useLegacyPackaging = true
+        }
+        resources {
+            // 実行時に不要なビルド・ライブラリメタデータのみ除外（assets/** は維持）
+            excludes +=
+                listOf(
+                    "DebugProbesKt.bin",
+                    "kotlin/**",
+                    "META-INF/*.version",
+                    "META-INF/androidx/**",
+                    "META-INF/services/kotlinx.*",
+                    "META-INF/LICENSE*",
+                    "META-INF/NOTICE*",
+                    "META-INF/*.kotlin_module",
+                )
+        }
+    }
     lint { abortOnError = true }
 }
 
