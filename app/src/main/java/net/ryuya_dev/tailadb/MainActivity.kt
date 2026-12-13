@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(saved: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
+        if (isMaterialYouEnabled(this)) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(saved)
         val config = getResources().getConfiguration()
         // Wide or landscape windows use a side rail so the scroll area keeps its height.
@@ -184,11 +184,23 @@ class MainActivity : AppCompatActivity() {
                 true
             },
         )
+        nav.selectedItemId = saved?.getInt("page", 1) ?: 1
+        settingsScroll?.post { settingsScroll?.scrollTo(0, saved?.getInt("settingsOffset") ?: 0) }
         render()
         if (!MainActivity.requestedRoot && !TailService.running) {
             MainActivity.requestedRoot = true
             requestRoot()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("page", when {
+            settingsScroll?.visibility == View.VISIBLE -> 2
+            diagnosticsScroll.visibility == View.VISIBLE -> 3
+            else -> 1
+        })
+        outState.putInt("settingsOffset", settingsScroll?.scrollY ?: 0)
     }
 
     private fun buildConnection() {
@@ -443,6 +455,8 @@ class MainActivity : AppCompatActivity() {
         about.addView(divider())
         about.addView(note(getString(R.string.isolation), 13))
         val app = group(settings!!, null)
+        app.addView(materialYouSetting(), -1, -2)
+        app.addView(divider())
         app.addView(
             button(
                 R.string.language,
