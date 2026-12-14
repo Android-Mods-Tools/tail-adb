@@ -1,6 +1,5 @@
 package net.ryuya_dev.tailadb
 
-import android.app.LocaleManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -13,7 +12,6 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.os.LocaleList
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -31,7 +29,10 @@ import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.os.LocaleListCompat
 import androidx.core.view.OnApplyWindowInsetsListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -55,7 +56,6 @@ import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
-import java.nio.charset.StandardCharsets
 import java.util.ArrayList
 import java.util.Comparator
 import java.util.TreeSet
@@ -500,8 +500,9 @@ class MainActivity : AppCompatActivity() {
                             android.content.DialogInterface.OnClickListener {
                                 d: DialogInterface?,
                                 n: Int ->
-                                getSystemService<LocaleManager?>(LocaleManager::class.java)
-                                    ?.setApplicationLocales(LocaleList.forLanguageTags(tags[n]))
+                                AppCompatDelegate.setApplicationLocales(
+                                    LocaleListCompat.forLanguageTags(tags[n].orEmpty()),
+                                )
                             },
                         )
                         .show()
@@ -620,11 +621,9 @@ class MainActivity : AppCompatActivity() {
                         if (p.waitFor(30, TimeUnit.SECONDS))
                             allowed =
                                 p.exitValue() == 0 &&
-                                    String(
-                                            p.getInputStream().readAllBytes(),
-                                            StandardCharsets.UTF_8,
-                                        )
-                                        .contains("uid=0(")
+                                    p.inputStream.bufferedReader().use { reader ->
+                                        reader.readText().contains("uid=0(")
+                                    }
                         else p.destroy()
                     } catch (ignored: Exception) {}
                     val result: Boolean = allowed
@@ -1074,7 +1073,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        registerReceiver(receiver, IntentFilter(State.ACTION), Context.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter(State.ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         registered = true
         statusRefresh =
             StatusRefreshLoop(

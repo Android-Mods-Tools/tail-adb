@@ -120,9 +120,16 @@ static void expect_rejection(int operation) {
       adbd_auth_new(&wrong);
     } else if (operation == 3)
       adbd_auth_register_service(NULL, "test", "_adb._tcp", 5555);
-    else {
+    else if (operation == 4) {
       auth_abi = TAILADB_AUTH_UNKNOWN;
       adbd_auth_get_max_version();
+    } else if (operation == 5)
+      adbd_auth_send_message(NULL, "test", 4);
+    else if (operation == 6)
+      adbd_auth_send_message(&auth_context, NULL, 1);
+    else {
+      daemon_pid = getppid();
+      adbd_auth_send_message(&auth_context, "test", 4);
     }
     _exit(99);
   }
@@ -171,7 +178,9 @@ int main(void) {
 
     assert(adbd_auth_register_service(context, NULL, "_adb._tcp", 5555) == 1);
     assert(adbd_auth_unregister_service(context, "test", NULL) == 1);
-    for (int operation = 0; operation <= 4; operation++)
+    adbd_auth_send_message(context, NULL, 0);
+    adbd_auth_send_message(context, "test", 4);
+    for (int operation = 0; operation <= 7; operation++)
       expect_rejection(operation);
   }
   configured = false;

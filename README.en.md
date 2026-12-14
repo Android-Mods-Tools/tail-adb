@@ -1,6 +1,6 @@
 # Tail ADB
 
-Installation requires Android 16 (API 36) or later.
+Installation requires Android 11 (API 30) or later.
 
 [日本語](README.md) · English
 
@@ -32,7 +32,7 @@ Automatic startup after device boot can be switched on or off in settings. The d
 
 ## Requirements
 
-Supports Android 16 (API 36) and later, checking compatibility with supported Mainline ADB or factory ADB binaries at startup.
+Supports Android 11 (API 30) and later, checking compatibility with supported Mainline ADB or factory ADB binaries at startup.
 
 arrows We2 Plus `M08` on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) uses the same startup and host-approval workflow. [Device validation (Japanese)](docs/compatibility/arrows-m08.md)
 
@@ -57,7 +57,7 @@ Root permission is requested automatically on first launch. If denied, the app s
 
 ## Usage
 
-The Tailscale-only connection method works on Android 16 and 17. The Diagnostics tab shows the active ADB binaries, root access, the selected Tailscale connection, and the reason for a listener failure. See [compatibility status (Japanese)](docs/compatibility/android17.md).
+The Diagnostics tab shows the active ADB binaries, root access, the selected Tailscale connection, and the reason for a listener failure. See [compatibility status (Japanese)](docs/compatibility/android17.md).
 
 1. Connect the device and PC to Tailscale.
 2. Open Tail ADB. If necessary, select the Android user running Tailscale in settings.

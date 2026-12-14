@@ -1,8 +1,10 @@
-# Android 17 / ADB Wi-Fi 2.0の互換性
+# Android 11 以降の Mainline ADB と ADB Wi-Fi 2.0 の互換性
 
 ## 対応方針と現在の状態
 
-Tailscale専用の接続をAndroid 17へ対応させます。通常のワイヤレスデバッグ用のQRペアリングやLAN内の自動検出は追加しません。Android 16の認証、許可済みホスト、shell/rootの分離、既存設定を維持します。
+アプリとネイティブバイナリの最低要件は Android 11（API 30）です。Google 公式 ARM64 イメージの解析に基づき、Android 11 から Android 18 Beta 1（API 38.0）までの認証 ABI に対応します。API 38 より後の世代にも同じ監査を適用します。接続は引き続き Tailscale 専用です。
+
+Android 11〜16.0 の `adbd` は共通の 9 関数をインポートし、V1 コールバック（`version = 1`、`key_authorized`、`key_removed`）を使います。新しい Mainline ADB でも V1 を選択します。
 
 2026-10-20にSM-S948Qの実機で、稼働中のMainline ADB本体と17の認証ライブラリの組み合わせを検証しました。0.2.15からは、静的照合済みの BZI9 factory ペアも通常版で起動を試みます。接続開始には従来と同じプロセス分離と認証の検査が必要です。factory ペアでの実機接続は検証対象として残っています。
 
@@ -28,7 +30,7 @@ SM-S948Q / BZI9、SDK 37、One UI 90000、ビルド表示`CP2A.260605.016.S948QO
 
 ## 認証APIと接続管理
 
-[Android 17の認証初期化](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/android17-release/daemon/auth.cpp)は、`adbd_auth_get_max_version()`が1ならV1のコールバック構造を使います。TailADBは両OSで1を返します。V2/V3の開始・停止通知を受けるために、標準Wi-Fi TLSサーバーやsystem_serverとの接続を作る必要はありません。
+[Android 17の認証初期化](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/android17-release/daemon/auth.cpp)は、`adbd_auth_get_max_version()`が1ならV1のコールバック構造を使います。TailADBはどちらの認証ABIでも1を返します。V2/V3の開始・停止通知を受けるために、標準Wi-Fi TLSサーバーやsystem_serverとの接続を作る必要はありません。
 
 supervisorは既知ペアの照合または未登録ペアの監査で選んだ`android16`または`android17`のABI名を追加adbdへ渡します。policyは不明なABI名を拒否し、環境変数を消去します。V1の構造体配置、必須コールバック、許可済み接続元と有効なセッションによる承認を検査します。
 
@@ -69,8 +71,7 @@ python3 tools/test-native.py
 ./gradlew :app:lintRelease :app:assembleRelease
 ```
 
-
-ASan/UBSanを使ったportable Cテスト4実行（ペア判定の通常/検証版、認証ABI、状態レコード）に加え、Linux上で実際の`policy.c`と`supervisor.c`を組み込む統合テスト2本が通過しています。
+`tools/test-native.py` は ASan/UBSan で API 29 の拒否、API 30〜39 の ABI 選択、未知の認証関数の拒否などを検査します。Linux の統合テストでは実際の `policy.c` と `supervisor.c` を使います。
 
 - 認証: 両ABIのV1初期化、未許可ホスト拒否、有効なセッションと許可ホストがそろった場合だけの承認、失効後の拒否、追加APIの停止と不明ABIの拒否。
 - 状態: 実際の起動失敗の永続化、lock所有者の確認、競合開始、無関係なPID、終了後の状態・peer除外、symlink拒否。
@@ -131,21 +132,27 @@ Android 17実機で、アプリから起動したbrokerがアプリのデータ�
 画面操作・OS/SystemUIの再起動は行っていません。通信不能時の互換性エラーは
 取り除かず、未対応のADBと認証ライブラリの組み合わせを示す文面へ修正しました。
 
-## Mainline ADB 373041560 と SDK 36 以降の動的監査
+## Mainline ADB 373041560 と API 30 以降の動的監査
 
 SM-S948Q の 373041560 を SDK 37 専用の完全一致プロファイルに追加しました。
 `adbd` の SHA-256 は `109f621d3402cf61c5af19eed597ee8392b8f35672fb3c3537e6330db862dbc7` です。
 認証ライブラリと認証関数のインポート（13 関数と weak 参照 1 件）は 373041180 と同じです。
 
-既知のペアと対象 SDK が一致すれば、そのプロファイルを優先します。未登録のペアと、ハッシュが一致しても SDK が対象外のペアには、SDK 36 以降で共通の ELF64 動的 ABI 監査を行います。SDK 38 以降も対象で、SDK 指定のない旧プロファイルも監査に進みます。SDK 35 以下は監査の対象外です。
+既知のペアと対象 SDK が一致すれば、そのプロファイルを優先します。未登録のペアや対象 SDK が異なるペアには、API 30 以降で共通の ELF64 動的 ABI 監査を行います。
 
-次の条件をすべて満たすと診断に `ABI_AUDITED` と表示し、通常起動を許可します。プロファイル名には `API 38 / Mainline ABI audited` のように端末の API レベルが入ります。
+次の条件をすべて満たすと通常起動を許可し、診断に `ABI_AUDITED` と `API 30 / Mainline ABI audited` のような端末の API レベルを含む名前を表示します。
 
-- 両方の ELF64 が端末のアーキテクチャに一致し、`adbd` が `libadbd_auth.so` と `libc.so` に依存する。
-- 必須 6 関数を含む `adbd_auth_*` の全インポートを照合する。policy が介入する 15 関数以外では、認証ライブラリに定義がない `adbd_auth_send_message` の weak 参照だけを許可する。
-- 上記の隔離環境で `adbd --version` に成功する。
+- `adbd` と `libadbd_auth.so` がサイズ上限内の有効な ELF64 で、端末のアーキテクチャに一致する。
+- `adbd` が `libadbd_auth.so` と `libc.so` に依存し、必須 6 関数をインポートする。`adbd_auth_*` のインポートはすべて policy が介入する 16 関数に含まれる。
+- 隔離環境で `adbd --version` に成功する。
 
-未知の認証関数をインポートしている場合や、`adbd_auth_send_message` の参照が強い場合、または参照先を実際の認証ライブラリがエクスポートしている場合は、プローブ前に監査を終了します。SDK 37 以上で `adbd_auth_get_max_version` をインポートする場合は `android17`、それ以外は `android16` を選びます。監査とプローブだけでは関数の引数型や実機接続の互換性までは確認できません。
+未知の認証関数は global・weak のどちらでもプローブ前に拒否します。動的監査では SDK にかかわらず、`adbd` が `adbd_auth_get_max_version` をインポートすれば `android17`、それ以外は `android16` を選びます。API 36 の arrows M08 の固定プロファイルも、同じ `adbd` を使う 373041180 と同様に `android17` を選びます。
+
+### Android 17.2 / Canary / Android 18 Beta 1 のフレームワーク通知
+
+これらの世代では `libadbd_auth.so` が `adbd_auth_send_message@@LIBADBD_AUTH` をエクスポートします。Mainline `com.google.android.adbd` の global・weak の両方の参照に `libtailadb_policy.so` が介入します。隔離リスナーでは呼び出し元のプロセス、認証コンテキスト、データの有無と長さの整合性を確認し、一方向通知を破棄します。実際の認証ライブラリに独自のコンテキストは渡しません。
+
+ELF 監査とバージョン取得だけでは、関数の引数型や実機での接続までは確認できません。
 
 ## 警告を無視して開始
 
@@ -157,8 +164,8 @@ SM-S948Q の 373041560 を SDK 37 専用の完全一致プロファイルに追�
 
 ## 残る確認
 
-- ROM内のfactory 17本体（`d4d314…`）での認証・隔離・lifecycle・mDNS動作。現実機はこの本体で動作していないため未検証で、通常版の許可対象にはしません。
-- Android 16実機での再試験。従来の完全一致ペアと処理は維持しています。
+- ROM内のfactory 17本体（`d4d314…`）での認証・隔離・lifecycle・mDNS動作。通常版で起動を試みる対象ですが、実機接続は未検証です。
+- Android 11〜16 の実機での起動と接続、Android 17.2 / Canary / Android 18 Beta 1 での通知処理の確認。
 - VPN変更、別プロファイル、別ホスト同時競合、長時間Doze、通常起動・ソフトリブート後の復帰。
 
 システム再起動を伴う確認は、再起動不要な試験を終えてから最後に行います。

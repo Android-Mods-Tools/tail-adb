@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 enum { STRINGS = 1, SYMBOLS = 2, DYNAMIC = 3 };
+enum { BIND_GLOBAL = 1, BIND_WEAK = 2 };
 
 struct fixture {
   struct tailadb_elf_header header;
@@ -61,7 +62,7 @@ static struct fixture make_elf(bool daemon, bool mainline) {
           },
   };
   if (!daemon) {
-    add_symbol(&elf, "adbd_auth_new", 1, true);
+    add_symbol(&elf, "adbd_auth_new", BIND_GLOBAL, true);
     return elf;
   }
   elf.dynamic[0] = (struct tailadb_elf_dynamic){1, add_string(&elf, "libadbd_auth.so")};
@@ -74,17 +75,16 @@ static struct fixture make_elf(bool daemon, bool mainline) {
       "adbd_auth_notify_disconnect",
       "adbd_auth_prompt_user",
       "adbd_auth_prompt_user_with_id",
-      "adbd_auth_register_service",
-      "adbd_auth_send_tls_server_port",
       "adbd_auth_tls_device_connected",
       "adbd_auth_tls_device_disconnected",
-      "adbd_auth_unregister_service",
   };
   for (size_t i = 0; i < sizeof(imports) / sizeof(imports[0]); i++)
-    add_symbol(&elf, imports[i], 1, false);
+    add_symbol(&elf, imports[i], BIND_GLOBAL, false);
   if (mainline) {
-    add_symbol(&elf, "adbd_auth_get_max_version", 1, false);
-    add_symbol(&elf, "adbd_auth_send_message", 2, false);
+    add_symbol(&elf, "adbd_auth_register_service", BIND_GLOBAL, false);
+    add_symbol(&elf, "adbd_auth_send_tls_server_port", BIND_GLOBAL, false);
+    add_symbol(&elf, "adbd_auth_unregister_service", BIND_GLOBAL, false);
+    add_symbol(&elf, "adbd_auth_get_max_version", BIND_GLOBAL, false);
   }
   return elf;
 }
@@ -104,32 +104,49 @@ static void expect(const struct fixture *adbd, const struct fixture *auth, int s
     assert(!result.policy_abi);
 }
 
-static void test_symbols(void) {
+static void test_sdk_and_abi(void) {
   struct fixture adbd = make_elf(true, true), auth = make_elf(false, false);
-  expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
-  expect(&adbd, &auth, 36, TAILADB_ELF_AUDIT_OK, "android16");
-  expect(&adbd, &auth, 35, TAILADB_ELF_AUDIT_UNSUPPORTED_SDK, NULL);
-  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_OK, "android17");
-  expect(&adbd, &auth, 39, TAILADB_ELF_AUDIT_OK, "android17");
-
   struct fixture legacy = make_elf(true, false);
   legacy.header.type = 2;
-  expect(&legacy, &auth, 36, TAILADB_ELF_AUDIT_OK, "android16");
-  expect(&legacy, &auth, 37, TAILADB_ELF_AUDIT_OK, "android16");
-  expect(&legacy, &auth, 38, TAILADB_ELF_AUDIT_OK, "android16");
-  add_symbol(&legacy, "adbd_auth_delete", 1, false);
-  add_symbol(&legacy, "adbd_auth_supports_feature", 1, false);
-  add_symbol(&legacy, "adbd_auth_get_max_version@LIBADB", 1, false);
-  add_symbol(&legacy, "other_function", 1, false);
-  expect(&legacy, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
+  expect(&adbd, &auth, 29, TAILADB_ELF_AUDIT_UNSUPPORTED_SDK, NULL);
+  for (int sdk = 30; sdk <= 39; sdk++) {
+    expect(&legacy, &auth, sdk, TAILADB_ELF_AUDIT_OK, "android16");
+    expect(&adbd, &auth, sdk, TAILADB_ELF_AUDIT_OK, "android17");
+  }
 
-  struct fixture altered = adbd;
-  add_symbol(&altered, "adbd_auth_v99_secret", 1, false);
-  expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
-  expect(&altered, &auth, 38, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
-  altered = adbd;
-  add_symbol(&altered, "adbd_auth_new_extra@LIBADB", 2, false);
-  expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
+  // ライブラリのエクスポートだけでは ABI を切り替えない。
+  add_symbol(&auth, "adbd_auth_get_max_version@@LIBADBD_AUTH", BIND_GLOBAL, true);
+  add_symbol(&legacy, "adbd_auth_delete", BIND_GLOBAL, false);
+  add_symbol(&legacy, "adbd_auth_supports_feature", BIND_GLOBAL, false);
+  add_symbol(&legacy, "adbd_auth_send_message@LIBADBD_AUTH", BIND_WEAK, false);
+  expect(&legacy, &auth, 38, TAILADB_ELF_AUDIT_OK, "android16");
+  add_symbol(&legacy, "adbd_auth_get_max_version@LIBADBD_AUTH", BIND_GLOBAL, false);
+  add_symbol(&legacy, "other_function", BIND_GLOBAL, false);
+  expect(&legacy, &auth, 30, TAILADB_ELF_AUDIT_OK, "android17");
+}
+
+static void test_message_and_unknown_imports(void) {
+  const unsigned bindings[] = {BIND_GLOBAL, BIND_WEAK};
+  for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); i++) {
+    struct fixture adbd = make_elf(true, true), auth = make_elf(false, false);
+    add_symbol(&adbd, "adbd_auth_send_message", bindings[i], false);
+    expect(&adbd, &auth, 36, TAILADB_ELF_AUDIT_OK, "android17");
+    add_symbol(&auth, "adbd_auth_send_message@@LIBADBD_AUTH", BIND_GLOBAL, true);
+    expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
+    expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_OK, "android17");
+
+    struct fixture unknown = adbd;
+    add_symbol(&unknown, "adbd_auth_v99_secret", bindings[i], false);
+    expect(&unknown, &auth, 39, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
+    unknown = adbd;
+    add_symbol(&unknown, "adbd_auth_new_extra@LIBADBD_AUTH", bindings[i], false);
+    expect(&unknown, &auth, 37, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
+  }
+}
+
+static void test_required_symbols_and_libraries(void) {
+  struct fixture adbd = make_elf(true, true), auth = make_elf(false, false);
+  struct fixture altered;
   for (int i = 1; i <= 6; i++) {
     altered = adbd;
     altered.symbols[i].section_index = 1;
@@ -143,19 +160,6 @@ static void test_symbols(void) {
   altered = adbd;
   altered.header.section_count = 3;
   expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_MISSING_NEEDED, NULL);
-
-  altered = adbd;
-  altered.symbols[14].info = 0x12;
-  expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
-  expect(&altered, &auth, 38, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
-  add_symbol(&auth, "adbd_auth_send_message", 2, false);
-  expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
-  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_OK, "android17");
-  add_symbol(&auth, "adbd_auth_send_message@@LIBADB", 1, true);
-  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
-  expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
-  expect(&adbd, &auth, 36, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
-  expect(&legacy, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
 }
 
 static void test_bounds(void) {
@@ -245,6 +249,8 @@ static void test_files(void) {
   assert(write(a, &adbd, elf_size(&adbd)) == (ssize_t)elf_size(&adbd));
   assert(write(b, &auth, elf_size(&auth)) == (ssize_t)elf_size(&auth));
   struct tailadb_elf_audit_result result;
+  assert(tailadb_elf_audit_files(daemon, library, 183, 30, &result) == TAILADB_ELF_AUDIT_OK);
+  assert(!strcmp(result.policy_abi, "android17"));
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) == TAILADB_ELF_AUDIT_OK);
   assert(!strcmp(result.policy_abi, "android17"));
   assert(tailadb_elf_audit_files(daemon, library, 183, 38, &result) == TAILADB_ELF_AUDIT_OK);
@@ -255,7 +261,7 @@ static void test_files(void) {
   assert(tailadb_elf_audit_files(daemon, folder, 183, 37, &result) ==
          TAILADB_ELF_AUDIT_READ_FAILED);
   assert(tailadb_elf_audit_files(NULL, NULL, 183, 38, &result) == TAILADB_ELF_AUDIT_READ_FAILED);
-  assert(tailadb_elf_audit_files(NULL, NULL, 183, 35, &result) ==
+  assert(tailadb_elf_audit_files(NULL, NULL, 183, 29, &result) ==
          TAILADB_ELF_AUDIT_UNSUPPORTED_SDK);
   assert(!ftruncate(b, 8 * 1024 * 1024 + 1));
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) ==
@@ -269,7 +275,9 @@ static void test_files(void) {
 }
 
 int main(void) {
-  test_symbols();
+  test_sdk_and_abi();
+  test_message_and_unknown_imports();
+  test_required_symbols_and_libraries();
   test_bounds();
   test_files();
   puts("ELF64 ABI audit: PASS");

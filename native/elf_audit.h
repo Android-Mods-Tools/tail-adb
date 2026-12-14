@@ -19,7 +19,6 @@ enum tailadb_elf_audit_status {
   TAILADB_ELF_AUDIT_MISSING_NEEDED,
   TAILADB_ELF_AUDIT_MISSING_AUTH_SYMBOL,
   TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL,
-  TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL,
 };
 
 struct tailadb_elf_audit_result {
@@ -41,7 +40,6 @@ enum {
   TAILADB_SHT_DYNSYM = 11,
   TAILADB_DT_NULL = 0,
   TAILADB_DT_NEEDED = 1,
-  TAILADB_STB_WEAK = 2,
 };
 
 // 対象はリトルエンディアンの ELF64 に限定する。非整列の入力も memcpy で読む。
@@ -170,8 +168,7 @@ static inline bool tailadb_elf_symbol_matches(const char *name, const char *expe
 }
 
 static inline enum tailadb_elf_audit_status
-tailadb_elf_auth_symbols(const struct tailadb_elf_table *table, bool daemon, bool *defines_message,
-                         bool *has_max_version) {
+tailadb_elf_auth_symbols(const struct tailadb_elf_table *table, bool daemon, bool *has_max_version) {
   // policy.c が介入する関数。先頭の 6 個は全て必須。
   static const char *const interposed[] = {
       "adbd_auth_new",
@@ -189,6 +186,7 @@ tailadb_elf_auth_symbols(const struct tailadb_elf_table *table, bool daemon, boo
       "adbd_auth_send_tls_server_port",
       "adbd_auth_register_service",
       "adbd_auth_unregister_service",
+      "adbd_auth_send_message",
   };
 
   enum { symbol_count = sizeof(interposed) / sizeof(interposed[0]), required_count = 6 };
@@ -201,21 +199,12 @@ tailadb_elf_auth_symbols(const struct tailadb_elf_table *table, bool daemon, boo
     memcpy(&symbol, table->entries + i * sizeof(symbol), sizeof(symbol));
     if (symbol.name >= table->string_size)
       return TAILADB_ELF_AUDIT_INVALID_ELF;
+    // ライブラリ側も全シンボルの名前の範囲を検査し、照合は adbd のインポートに限る。
+    if (!daemon || symbol.section_index)
+      continue;
     const char *name = table->strings + symbol.name;
     if (strncmp(name, "adbd_auth_", sizeof("adbd_auth_") - 1))
       continue;
-    if (!daemon) {
-      if (symbol.section_index && tailadb_elf_symbol_matches(name, "adbd_auth_send_message"))
-        *defines_message = true;
-      continue;
-    }
-    if (symbol.section_index)
-      continue;
-    if (tailadb_elf_symbol_matches(name, "adbd_auth_send_message")) {
-      if ((symbol.info >> 4) != TAILADB_STB_WEAK || *defines_message)
-        return TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL;
-      continue;
-    }
     size_t index = 0;
     while (index < symbol_count && !tailadb_elf_symbol_matches(name, interposed[index]))
       index++;
@@ -236,7 +225,7 @@ tailadb_elf_audit_buffers(const uint8_t *adbd_buf, size_t adbd_size, const uint8
                           struct tailadb_elf_audit_result *out) {
   if (out)
     out->policy_abi = NULL;
-  if (sdk < 36)
+  if (sdk < 30)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   struct tailadb_elf_image adbd, auth;
   if (!out || adbd_size > TAILADB_ELF_ADBD_LIMIT || auth_size > TAILADB_ELF_AUTH_LIMIT ||
@@ -247,14 +236,13 @@ tailadb_elf_audit_buffers(const uint8_t *adbd_buf, size_t adbd_size, const uint8
   enum tailadb_elf_audit_status status = tailadb_elf_needed(&adbd.dynamic);
   if (status != TAILADB_ELF_AUDIT_OK)
     return status;
-  // weak 参照の解決先がないことを判定するため、ライブラリを先に調べる。
-  bool defines_message = false, has_max_version = false;
-  status = tailadb_elf_auth_symbols(&auth.symbols, false, &defines_message, &has_max_version);
+  bool has_max_version = false;
+  status = tailadb_elf_auth_symbols(&auth.symbols, false, &has_max_version);
   if (status != TAILADB_ELF_AUDIT_OK)
     return status;
-  status = tailadb_elf_auth_symbols(&adbd.symbols, true, &defines_message, &has_max_version);
+  status = tailadb_elf_auth_symbols(&adbd.symbols, true, &has_max_version);
   if (status == TAILADB_ELF_AUDIT_OK)
-    out->policy_abi = sdk >= 37 && has_max_version ? "android17" : "android16";
+    out->policy_abi = has_max_version ? "android17" : "android16";
   return status;
 }
 
@@ -290,7 +278,7 @@ tailadb_elf_audit_files(const char *adbd_path, const char *auth_path, uint16_t e
                         int sdk, struct tailadb_elf_audit_result *out) {
   if (out)
     out->policy_abi = NULL;
-  if (sdk < 36)
+  if (sdk < 30)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   size_t adbd_size = 0, auth_size = 0;
   uint8_t *adbd = tailadb_elf_read(adbd_path, TAILADB_ELF_ADBD_LIMIT, &adbd_size);

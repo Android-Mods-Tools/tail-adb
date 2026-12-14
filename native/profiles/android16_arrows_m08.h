@@ -2,11 +2,10 @@
 #ifndef TAILADB_ANDROID16_ARROWS_M08_PROFILE_H
 #define TAILADB_ANDROID16_ARROWS_M08_PROFILE_H
 
-// The Mainline daemon is byte-identical to the Galaxy 373041180 build.
-// Use only its Android 16 call paths with the FCNT authentication library.
+// Galaxy の 373041180 と同一の adbd が adbd_auth_get_max_version をインポートする。
 static const struct tailadb_daemon_profile tailadb_android16_arrows_m08 = {
     .label = "Android 16 / FCNT arrows M08",
-    .policy_abi = "android16",
+    .policy_abi = "android17",
     .verified = true,
     .required_sdk = 36,
     .adbd_sha256 = "37498581d2dc6f249120a4a9b01087a87013d7cdc63d05ac3d6ce198470dfefb",

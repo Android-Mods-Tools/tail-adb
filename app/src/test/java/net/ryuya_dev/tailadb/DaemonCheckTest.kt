@@ -11,11 +11,14 @@ class DaemonCheckTest {
     fun auditedPairKeepsBothHashesProfileAndVersion() {
         val adbd = "ab".repeat(32)
         val auth = "cd".repeat(32)
-        val label = "API 38 / Mainline ABI audited"
-        assertEquals(
-            State.DaemonCheck("ABI_AUDITED", adbd, auth, label, "1.0.41"),
-            State.parseDaemonCheck("ABI_AUDITED\t$adbd\t$auth\t$label\t1.0.41"),
-        )
+        for (sdk in 30..39) {
+            val label = "API $sdk / Mainline ABI audited"
+            assertEquals(
+                label,
+                State.DaemonCheck("ABI_AUDITED", adbd, auth, label, "1.0.41"),
+                State.parseDaemonCheck("ABI_AUDITED\t$adbd\t$auth\t$label\t1.0.41"),
+            )
+        }
     }
 
     @Test

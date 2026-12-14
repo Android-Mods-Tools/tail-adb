@@ -42,7 +42,7 @@
   <string name="instructions">この端末のTailscaleを接続してからADBを開始し、パソコンで下のコマンドを実行します。新しいホストは、ここでshell接続を許可するまで未承認のままです。</string>
   <string name="scope">このアプリの待受は、確認済みのTailscale VPNのインターフェースとIPだけに限定します。Androidのワイヤレスデバッグ設定と既存のADB待受は変更しません。</string>
   <string name="root_hint">独立したADBプロセスの開始にrootが必要です。アプリを開いた際に自動で権限を要求します。</string>
-  <string name="compatibility">Android 16以降、互換性のあるADB本体と認証ライブラリ、および再昇格防止に対応するKernelSUが必要です。</string>
+  <string name="compatibility">Android 11以降、互換性のあるADB本体と認証ライブラリ、および再昇格防止に対応するKernelSUが必要です。</string>
   <string name="isolation">ADB shell内のネットワーク操作は隔離したネットワーク空間で動作します。通常のアプリの通信は変わりません。Android標準のワイヤレスデバッグは独立してオフにできます。</string>
   <string name="licenses">ライセンス</string>
   <string name="language">アプリの言語</string>

@@ -1,6 +1,6 @@
 # Tail ADB
 
-インストールにはAndroid 16（API 36）以降が必要です。
+インストールにはAndroid 11（API 30）以降が必要です。
 
 [日本語](README.md) · [English](README.en.md)
 
@@ -32,7 +32,7 @@ Tail ADBは、root化したAndroid端末にTailscale経由だけで接続でき�
 
 ## 対応環境
 
-Android 16（API 36）以降で動作し、対応する Mainline ADB や端末付属の ADB 構成の互換性を起動時に確認します。
+Android 11（API 30）以降で動作し、対応する Mainline ADB や端末付属の ADB 構成の互換性を起動時に確認します。
 
 arrows We2 Plus `M08` のAndroid 16（`W1VH36H.80-34-2-2-1-12-4`）でも、Galaxyと同じ開始・ホスト許可の手順を使えます。[実機確認の範囲](docs/compatibility/arrows-m08.md)
 
@@ -57,7 +57,7 @@ adb install -r TailAdb-VERSION-release.apk
 
 ## 使い方
 
-Android 16・17でTailscale専用の接続方式を使えます。「診断」タブでADB本体と認証ライブラリ、root、選択中のTailscale接続、待受の失敗理由を確認できます。[対応状況](docs/compatibility/android17.md)
+「診断」タブでADB本体と認証ライブラリ、root、選択中のTailscale接続、待受の失敗理由を確認できます。[対応状況](docs/compatibility/android17.md)
 
 1. 端末とPCをTailscaleへ接続します。
 2. Tail ADBを開き、必要なら設定からTailscaleを動かしているAndroidユーザーを選びます。

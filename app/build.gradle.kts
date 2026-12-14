@@ -23,7 +23,7 @@ android {
     ndkVersion = "30.0.16248370"
     defaultConfig {
         applicationId = "net.ryuya_dev.tailadb"
-        minSdk = 36
+        minSdk = 30
         targetSdk = 37
         versionCode = 34
         versionName = "0.2.32"

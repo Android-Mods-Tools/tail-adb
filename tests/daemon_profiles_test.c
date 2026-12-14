@@ -19,8 +19,21 @@ static void test_start_profile(void) {
     assert(!strcmp(profile->policy_abi, "android17"));
     assert(!tailadb_start_profile(&check, false));
   }
-  check.sdk = 36;
-  assert(!strcmp(tailadb_start_profile(&check, true)->policy_abi, "android16"));
+  const int older_sdks[] = {30, 35, 36};
+  for (size_t i = 0; i < sizeof(older_sdks) / sizeof(older_sdks[0]); i++) {
+    check.sdk = older_sdks[i];
+    assert(!tailadb_start_profile(&check, false));
+    assert(!strcmp(tailadb_start_profile(&check, true)->policy_abi, "android16"));
+
+    // 旧 OS でも監査済みの Mainline 版があれば、その ABI を優先する。
+    struct daemon_check audited = {.sdk = check.sdk, .result = "ABI_AUDITED"};
+    audited.profile = tailadb_dynamic_profile(&audited, "Mainline ABI audited", "android17",
+                                              audited.sdk);
+    assert(tailadb_start_profile(&audited, false) == audited.profile);
+    assert(tailadb_start_profile(&audited, true) == audited.profile);
+    assert(!strcmp(audited.profile->policy_abi, "android17"));
+    assert(audited.profile->required_sdk == audited.sdk);
+  }
   check.sdk = 37;
   assert(!strcmp(tailadb_start_profile(&check, true)->policy_abi, "android17"));
 
@@ -84,6 +97,8 @@ int main(void) {
 
   const struct tailadb_daemon_profile *m08 = &tailadb_android16_arrows_m08;
   assert(tailadb_daemon_profile(m08->adbd_sha256, m08->auth_sha256) == m08);
+  assert(!strcmp(m08->adbd_sha256, mainline->adbd_sha256));
+  assert(!strcmp(m08->policy_abi, "android17"));
   assert(tailadb_daemon_sdk_supported(m08, 36));
   assert(!tailadb_daemon_sdk_supported(m08, 37));
   assert(!tailadb_daemon_profile(adbd, m08->auth_sha256));

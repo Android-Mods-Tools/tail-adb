@@ -430,6 +430,17 @@ uint32_t adbd_auth_unregister_service(void *context, const char *instance, const
   return 1;
 }
 
+// API 37.2 以降の libadbd_auth.so がエクスポートし、API 38 以降の adbd が
+// フレームワークへの一方向通知に呼ぶ関数。隔離リスナーではフレームワークへ転送せず
+// 安全に破棄し、独自の偽 context が本物の libadbd_auth.so へ渡るのを防ぐ。
+void adbd_auth_send_message(void *context, const char *data, size_t length) {
+  if (!own_process() || context != &auth_context)
+    die(123);
+  if (length && !data)
+    die(123);
+  AUTH_WARN("dropped framework message in isolated listener length=%zu", length);
+}
+
 static int index_of(const char *name) {
   if (!own_process())
     return -1;
