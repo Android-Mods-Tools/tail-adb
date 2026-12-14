@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.tailadb"
         minSdk = 36
         targetSdk = 37
-        versionCode = 33
-        versionName = "0.2.31"
+        versionCode = 34
+        versionName = "0.2.32"
         ndk {
             // 64bit arm64-v8a 実機専用のため x86_64 バイナリを除外して APK を軽量化
             abiFilters += "arm64-v8a"
