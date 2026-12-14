@@ -13,6 +13,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tailadb-native-tests-") as folder:
         for name in (
             "daemon_profiles",
+            "elf_audit",
             "auth_compat",
             "status_record",
             "network_recovery",

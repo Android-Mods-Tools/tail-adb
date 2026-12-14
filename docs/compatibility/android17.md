@@ -30,7 +30,7 @@ SM-S948Q / BZI9、SDK 37、One UI 90000、ビルド表示`CP2A.260605.016.S948QO
 
 [Android 17の認証初期化](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/android17-release/daemon/auth.cpp)は、`adbd_auth_get_max_version()`が1ならV1のコールバック構造を使います。TailADBは両OSで1を返します。V2/V3の開始・停止通知を受けるために、標準Wi-Fi TLSサーバーやsystem_serverとの接続を作る必要はありません。
 
-supervisorはハッシュから選んだ`android16`または`android17`のABI名を追加adbdへ渡します。policyは不明なABI名を拒否し、環境変数を消去します。V1の構造体配置、必須コールバック、許可済み接続元と有効なセッションによる承認を検査します。
+supervisorは既知ペアの照合または未登録ペアの監査で選んだ`android16`または`android17`のABI名を追加adbdへ渡します。policyは不明なABI名を拒否し、環境変数を消去します。V1の構造体配置、必須コールバック、許可済み接続元と有効なセッションによる承認を検査します。
 
 ROMのELFでADB本体が必要とする認証関数は13個です。以前のpolicyにはなかった`adbd_auth_register_service`と`adbd_auth_unregister_service`を追加しました。これにより、ローカルcontextが実ライブラリのC++オブジェクトとして扱われる経路を防ぎます。名称不正はAPI定義に合わせたエラーを返し、Tailscale専用listenerで想定外のサービス登録へ入った場合は明示的に停止します。成功を返すだけのダミー登録ではありません。
 
@@ -62,7 +62,7 @@ python3 tools/check-auth-abi.py \
 
 「診断」タブではroot経由でファイルを読み、ADBの組み合わせ、選択ユーザーのTailscale接続、待受の状態を確認できます。診断操作は待受を再起動しません。
 
-認証ライブラリとの組み合わせが未知の場合は、開始時と診断時に `adbd --version` を試します。試験プロセスをUID/GID 2000へ落とし、ソケット作成を禁止した上で、結果を1.5秒で打ち切ります。バージョン取得は実行可能かどうかを確認する試験です。外部接続には、引き続き対応する認証プロファイルと待受開始時のプロセス分離の検査が必要です。[AOSPのADB起動処理](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/main.cpp)
+未登録ペアでは、ELF監査に合格した場合だけ開始時と診断時に `adbd --version` を試します。試験プロセスをUID/GID 2000へ落とし、ソケット作成を禁止した上で、結果を1.5秒で打ち切ります。バージョンを取得できない場合は開始しません。実際に待受を開始する際は、従来どおりプロセスの分離と認証を検査します。[AOSPのADB起動処理](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/main.cpp)
 
 ```sh
 python3 tools/test-native.py
@@ -130,6 +130,20 @@ Android 17実機で、アプリから起動したbrokerがアプリのデータ�
 
 画面操作・OS/SystemUIの再起動は行っていません。通信不能時の互換性エラーは
 取り除かず、未対応のADBと認証ライブラリの組み合わせを示す文面へ修正しました。
+
+## Mainline ADB 373041560 と未登録ペアの監査
+
+SM-S948Q の 373041560 を SDK 37 専用の完全一致プロファイルに追加しました。
+`adbd` の SHA-256 は `109f621d3402cf61c5af19eed597ee8392b8f35672fb3c3537e6330db862dbc7` です。
+認証ライブラリと認証関数のインポート（13 関数と weak 参照 1 件）は 373041180 と同じです。
+
+既知のペアは従来の判定を優先し、SDK 不一致を監査で救済しません。Mainline 更新やセキュリティパッチでハッシュが未登録になった場合は、次の条件をすべて満たすと診断に `ABI_AUDITED` と表示し、開始を許可します。
+
+- SDK 36 または 37 で、両方の ELF64 が端末のアーキテクチャに一致し、`adbd` が `libadbd_auth.so` と `libc.so` に依存する。
+- 必須 6 関数を含む `adbd_auth_*` の全インポートを照合する。policy が介入する 15 関数以外では、認証ライブラリに定義がない `adbd_auth_send_message` の weak 参照だけを許可する。
+- 上記の隔離環境で `adbd --version` に成功する。
+
+未知の認証 API や SDK 38 以降はプローブ前に停止します。SDK 37 で `adbd_auth_get_max_version` をインポートする場合は `android17`、それ以外は `android16` を選びます。V1 認証、Tailscale 固定バインド、UID 2000 への降格、`no_new_privs` は共通です。監査とプローブだけでは関数の引数型や実機接続の互換性までは確認できません。
 
 ## 残る確認
 

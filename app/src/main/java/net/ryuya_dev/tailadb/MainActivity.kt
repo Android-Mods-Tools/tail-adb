@@ -550,6 +550,7 @@ class MainActivity : AppCompatActivity() {
                 "CHECKING" -> R.string.diagnostic_checking
                 "VERIFIED" -> R.string.diagnostic_verified
                 "TRY_START" -> R.string.diagnostic_try_start
+                "ABI_AUDITED" -> R.string.diagnostic_abi_audited
                 "READ_FAILED" -> R.string.diagnostic_read_failed
                 "PROBE_OK" -> R.string.diagnostic_probe_ok
                 "PROBE_TIMEOUT" -> R.string.diagnostic_probe_timeout

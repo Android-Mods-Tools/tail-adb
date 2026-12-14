@@ -35,6 +35,18 @@ int main(void) {
   assert(!tailadb_daemon_sdk_supported(mainline, 38));
   assert(!tailadb_daemon_profile(mainline->adbd_sha256, auth));
   assert(!tailadb_daemon_profile(mainline->auth_sha256, mainline->adbd_sha256));
+  const struct tailadb_daemon_profile *updated = tailadb_daemon_profile(
+      "109f621d3402cf61c5af19eed597ee8392b8f35672fb3c3537e6330db862dbc7",
+      "46bff7ced0447286293b5597b43a660db0ae3a954dd9a5db9725bf6bb6cb6a6e");
+  assert(updated == &tailadb_android17_mainline_373041560 && updated->verified);
+  assert(!strcmp(updated->label, "Android 17 / SM-S948Q / Mainline ADB 373041560"));
+  assert(!strcmp(updated->policy_abi, "android17"));
+  assert(tailadb_daemon_sdk_supported(updated, 37));
+  assert(!tailadb_daemon_sdk_supported(updated, 36));
+  assert(!tailadb_daemon_sdk_supported(updated, 38));
+  assert(!tailadb_daemon_profile(updated->adbd_sha256, auth));
+  assert(!tailadb_daemon_profile(updated->auth_sha256, updated->adbd_sha256));
+
   const struct tailadb_daemon_profile *m08 = &tailadb_android16_arrows_m08;
   assert(tailadb_daemon_profile(m08->adbd_sha256, m08->auth_sha256) == m08);
   assert(tailadb_daemon_sdk_supported(m08, 36));

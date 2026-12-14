@@ -44,6 +44,7 @@
 #include <unistd.h>
 
 #include "daemon_profiles.h"
+#include "elf_audit.h"
 #include "auth_compat.h"
 #include "bounded_command.h"
 #include "network_recovery.h"
@@ -57,6 +58,7 @@
 #define MAX_VPN_CANDIDATES 8
 #define LOG_TAG "TailAdbSupervisor"
 #define ADBD_PATH "/apex/com.android.adbd/bin/adbd"
+#define ADBD_AUTH_PATH "/system/lib64/libadbd_auth.so"
 #define BROKER_WARN(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 enum control_type {
@@ -333,34 +335,6 @@ static bool daemon_hash(char *path, char hash[65]) {
   return valid;
 }
 
-struct daemon_check {
-  char adbd[65], auth[65];
-  char version[40];
-  const char *result;
-  const struct tailadb_daemon_profile *profile;
-};
-
-static struct daemon_check check_daemon(void) {
-  struct daemon_check check = {.result = "READ_FAILED"};
-  bool daemon_read = daemon_hash(ADBD_PATH, check.adbd);
-  bool auth_read = daemon_hash("/system/lib64/libadbd_auth.so", check.auth);
-  if (!daemon_read || !auth_read)
-    return check;
-  const struct tailadb_daemon_profile *profile = tailadb_daemon_profile(check.adbd, check.auth);
-  check.result = "UNKNOWN_PAIR";
-  if (!profile)
-    return check;
-#if defined(__ANDROID__)
-  if (!tailadb_daemon_sdk_supported(profile, android_get_device_api_level())) {
-    check.result = "ABI_MISMATCH";
-    return check;
-  }
-#endif
-  check.profile = profile;
-  check.result = profile->verified ? "VERIFIED" : "TRY_START";
-  return check;
-}
-
 static int copy_daemon(const char *destination) {
   const char *source = ADBD_PATH;
   int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -583,27 +557,94 @@ static bool prepare_adbd_probe(void) {
          !prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
 }
 
-static void probe_unknown_daemon(struct daemon_check *check) {
-  if (strcmp(check->result, "UNKNOWN_PAIR"))
-    return;
+struct daemon_check {
+  char adbd[65], auth[65];
+  char version[40];
+  const char *result;
+  const struct tailadb_daemon_profile *profile;
+  struct tailadb_daemon_profile dynamic_profile;
+  char dynamic_label[96];
+};
+
+static bool probe_daemon_version(struct daemon_check *check) {
   char *args[] = {ADBD_PATH, "--version", NULL};
   char *output = tailadb_capture_prepared(args, 256, 1500, &stopped, prepare_adbd_probe);
   if (!output) {
     check->result = errno == ETIMEDOUT ? "PROBE_TIMEOUT" : "PROBE_FAILED";
-    return;
+    return false;
   }
   unsigned major, minor, patch;
-  check->result = "PROBE_FAILED";
-  if (sscanf(output, "Android Debug Bridge Daemon version %6u.%6u.%6u", &major, &minor, &patch) == 3) {
-    check->result = "PROBE_OK";
-    snprintf(check->version, sizeof(check->version), "%u.%u.%u", major, minor, patch);
-  }
+  bool valid = sscanf(output, "Android Debug Bridge Daemon version %6u.%6u.%6u", &major, &minor,
+                      &patch) == 3;
   free(output);
+  if (!valid) {
+    check->result = "PROBE_FAILED";
+    return false;
+  }
+  snprintf(check->version, sizeof(check->version), "%u.%u.%u", major, minor, patch);
+  return true;
+}
+
+// 動的プロファイルは自身のラベルとハッシュを参照するため、呼び出し元の領域に構築する。
+static void check_daemon(struct daemon_check *check) {
+  *check = (struct daemon_check){.result = "READ_FAILED"};
+  bool daemon_read = daemon_hash(ADBD_PATH, check->adbd);
+  bool auth_read = daemon_hash(ADBD_AUTH_PATH, check->auth);
+  if (!daemon_read || !auth_read)
+    return;
+
+  const struct tailadb_daemon_profile *profile = tailadb_daemon_profile(check->adbd, check->auth);
+#if defined(__ANDROID__)
+  const int sdk = android_get_device_api_level();
+#else
+  const int sdk = 0;
+#endif
+  check->result = "ABI_MISMATCH";
+  if (profile) {
+#if defined(__ANDROID__)
+    if (!tailadb_daemon_sdk_supported(profile, sdk))
+      return;
+#endif
+    check->profile = profile;
+    check->result = profile->verified ? "VERIFIED" : "TRY_START";
+    return;
+  }
+
+#if defined(__aarch64__)
+  const uint16_t native_machine = TAILADB_EM_AARCH64;
+#elif defined(__x86_64__)
+  const uint16_t native_machine = TAILADB_EM_X86_64;
+#else
+  const uint16_t native_machine = 0;
+#endif
+  struct tailadb_elf_audit_result audit;
+  enum tailadb_elf_audit_status status =
+      tailadb_elf_audit_files(ADBD_PATH, ADBD_AUTH_PATH, native_machine, sdk, &audit);
+  if (status != TAILADB_ELF_AUDIT_OK) {
+    if (status == TAILADB_ELF_AUDIT_READ_FAILED)
+      check->result = "READ_FAILED";
+    return;
+  }
+  if (!probe_daemon_version(check))
+    return;
+
+  snprintf(check->dynamic_label, sizeof(check->dynamic_label), "Android %d / Mainline ABI audited",
+           sdk);
+  check->dynamic_profile = (struct tailadb_daemon_profile){
+      .label = check->dynamic_label,
+      .policy_abi = audit.policy_abi,
+      .verified = false,
+      .required_sdk = sdk,
+      .adbd_sha256 = check->adbd,
+      .auth_sha256 = check->auth,
+  };
+  check->profile = &check->dynamic_profile;
+  check->result = "ABI_AUDITED";
 }
 
 static void report_daemon_check(void) {
-  struct daemon_check check = check_daemon();
-  probe_unknown_daemon(&check);
+  struct daemon_check check;
+  check_daemon(&check);
   printf("TAILADB\tDAEMON_CHECK\t%s\t%s\t%s\t%s\t%s\n", check.result, check.adbd, check.auth,
          check.profile ? check.profile->label : "", check.version);
 }
@@ -1263,10 +1304,10 @@ int main(int argc, char **argv) {
     return 3;
   }
   event("STARTING", "");
-  struct daemon_check compatibility = check_daemon();
+  struct daemon_check compatibility;
+  check_daemon(&compatibility);
   const struct tailadb_daemon_profile *daemon_profile = compatibility.profile;
   if (!daemon_profile) {
-    probe_unknown_daemon(&compatibility);
     event("ERROR_COMPAT", compatibility.result);
     return 1;
   }

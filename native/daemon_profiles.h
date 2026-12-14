@@ -20,6 +20,7 @@ struct tailadb_daemon_profile {
 #include "profiles/android17.h"
 #include "profiles/android17_legacy_adbd.h"
 #include "profiles/android17_mainline_373041180.h"
+#include "profiles/android17_mainline_373041560.h"
 
 static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const char *adbd,
                                                                           const char *auth) {
@@ -28,7 +29,8 @@ static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const 
   const struct tailadb_daemon_profile *profiles[] = {&tailadb_android16, &tailadb_android17,
                                                      &tailadb_android16_arrows_m08,
                                                      &tailadb_android17_legacy_adbd,
-                                                     &tailadb_android17_mainline_373041180};
+                                                     &tailadb_android17_mainline_373041180,
+                                                     &tailadb_android17_mainline_373041560};
   for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
     const struct tailadb_daemon_profile *profile = profiles[i];
     if (!strcmp(adbd, profile->adbd_sha256) && !strcmp(auth, profile->auth_sha256))
