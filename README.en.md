@@ -1,121 +1,131 @@
 # Tail ADB
 
-Installation requires Android 11 (API 30) or later.
-
 [日本語](README.md) · English
 
-Tail ADB creates an independent ADB listener on a rooted Android device, reachable only over Tailscale. It works over Wi-Fi or mobile data even with Android's **Wireless debugging** setting off.
+Tail ADB creates **an independent ADB listener reachable only over Tailscale** on a rooted Android device. It works over Wi-Fi or mobile data with Android’s **Wireless debugging** turned off.
 
-The listener binds to a verified Tailscale VPN interface and the device's Tailscale IPv4 address. It is not exposed on the LAN and does not change Android's stock listener or another app's ADB listener.
-
-## Automatic startup after boot
-
-Automatic startup after device boot can be switched on or off in settings. The default is on when no choice has been saved; an existing off choice is preserved. Startup only restores configured behavior and does not override feature switches, permissions, or lock-state restrictions.
-
-## Features
-
-- Start and stop a Tailscale-only ADB listener.
-- Display and copy connection commands.
-- Show first-time hosts and control ADB shell permission with a toggle.
-- Start every ADB session as Android UID 2000, `shell`.
-- Separately permit `su` root escalation per source Tailscale IP.
-- Manage approved hosts and shell/root permissions in settings.
-- Select the Android user or work profile running Tailscale.
-- Show candidates when multiple Tailscale interfaces are found.
-- Recreate the listener after network changes/recovery, with automatic retry on failure.
-- Verify that Tailscale is actually connected in the selected Android user.
-- Optional PC recovery command for cases where TCP connects but ADB does not respond.
-- Optional automatic startup after a normal boot or soft reboot.
-- Background operation without a persistent notification.
-- Queue another PC while one is connected, avoiding rapid reconnect loops.
-- Material 3 UI, Japanese/English, system-language following, and per-app language selection.
+Tail ADB verifies the selected Android user’s Tailscale VPN and binds the listener to that interface and the device’s Tailscale IPv4 address. It keeps the listener off the LAN and leaves Android’s own ADB listener and those of other apps unchanged.
 
 ## Requirements
 
-Supports Android 11 (API 30) and later, checking compatibility with supported Mainline ADB or factory ADB binaries at startup.
-
-arrows We2 Plus `M08` on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) uses the same startup and host-approval workflow. [Device validation (Japanese)](docs/compatibility/arrows-m08.md)
-
-You need:
-
-- A compatible device running KernelSU with `--ksu-no-new-privs` support; validation used version code 32664.
-- Tailscale installed on both the Android device and connecting PC.
-- A PC able to reach the device in the same tailnet.
+- **Android 11 (API 30) through Android 18+ (API 38+), ARM64 (`arm64-v8a`) only**. Tail ADB checks the device’s ADB daemon and authentication library for compatibility at startup.
+- KernelSU with `su --ksu-no-new-privs` support to prevent privilege re-escalation. Device testing used version codes `32664` and `32680`.
+- Tailscale installed on both the Android device and PC, with the device reachable from the PC in the same tailnet.
 - Android Platform Tools (`adb`) on the PC.
 
-No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not root the device, unlock its bootloader, or log into Tailscale for you.
+No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not unlock the bootloader, root the device, or sign in to Tailscale for you.
 
-## Installation
+## Installation and updates
 
-Download the latest release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/tail-adb/releases). Distributed APKs are signed with a dedicated release key.
+- Download and install the APK from [GitHub Releases](https://github.com/Android-Mods-Tools/tail-adb/releases). Distribution APKs are signed with a dedicated release key.
+- On Android 15 or later, you can also install and update Tail ADB through [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager).
+
+If you already have an ADB connection from your PC, you can also use the command below to install or update the app.
 
 ```sh
-adb install -r TailAdb-VERSION-release.apk
+adb install -r TailAdb-0.2.33-release.apk
 ```
 
-Root permission is requested automatically on first launch. If denied, the app shows an error with guidance; allow root access for Tail ADB in your root manager, then return and start ADB again.
+Tail ADB requests root access automatically on first launch. If you deny the request, tap the error to see instructions under **Details**. Grant Tail ADB root access in your root manager, return to the app, and tap **Start ADB**.
 
-## Usage
+## Your first connection
 
-The Diagnostics tab shows the active ADB binaries, root access, the selected Tailscale connection, and the reason for a listener failure. See [compatibility status (Japanese)](docs/compatibility/android17.md).
-
-1. Connect the device and PC to Tailscale.
-2. Open Tail ADB. If necessary, select the Android user running Tailscale in settings.
-3. Choose **Start ADB**. The default port is 5555.
-4. Run the displayed command on the PC.
+1. Connect the Android device and PC to Tailscale.
+2. Tail ADB uses the current Android user by default. If Tailscale runs under a different user, such as a work profile, select it under **Settings → Tailscale VPN user**.
+3. On **Connection**, tap **Start ADB**. The port defaults to `5555`. While the listener is stopped, you can change it to any port from `1024` to `65535`.
+4. Tap **Copy command** and run the command on your PC. The example below uses a sample address and port. Use the values shown in your app.
 
 ```sh
 adb connect 100.64.0.10:5555
 ```
 
-This is an example address; use the address displayed by your app.
+A new host appears as `unauthorized`. The app shows the PC’s Tailscale IP and **waiting for shell approval**. Verify the source IP and enable **Allow ADB shell**. Tail ADB restarts its listener to admit that PC.
 
-A first-time host is `unauthorized`, and its Tailscale IP appears as awaiting shell permission. Enable **Allow ADB shell** to safely restart the dedicated listener and admit the host. Every newly connected session starts with:
+The listener stays active without a persistent notification when you close the app’s UI. Tap **Stop** to shut it down.
+
+## Host permissions and authentication
+
+Granting root to Tail ADB does not grant shell access to unapproved hosts. Every ADB session starts as Android’s `shell` user (UID 2000), even on a PC approved for root elevation.
 
 ```text
 uid=2000(shell) ... context=u:r:shell:s0
 ```
 
-Enable **Allow root elevation** only for hosts that need root, confirm the prompt, and then use `su -c <command>` inside ADB shell. Enabling root also enables shell access and restarts the dedicated listener. Disabling root preserves shell access. Disabling shell also revokes root access. Review and edit saved grants under **Authorized hosts** in settings.
+Network operations inside ADB shell run in a separate network namespace, isolated from regular app traffic.
 
-Enable **Also require an Android-approved ADB key** to require both Tail ADB host approval and a key already saved by Android. Host approval remains the default. For Android wireless debugging with a pairing code or QR code, open Developer options from Diagnostics. Android manages that connection and its permissions separately.
+Review and change permissions for each source Tailscale IP under **Settings → Authorized hosts**. Changing permissions while the listener is running restarts it.
 
-The dedicated listener continues after the UI closes, without a persistent notification. Use **Stop** in the app to shut it down. With automatic startup enabled, the app attempts startup after a normal Android boot or soft reboot. If root is unavailable, it stops rather than repeatedly requesting permission or retrying.
+| Action | Result |
+| --- | --- |
+| Enable **Allow root elevation** and confirm the prompt | This also grants shell access. That PC can run `su -c <command>` inside ADB shell. |
+| Disable **Allow root elevation** | Shell access stays enabled. |
+| Disable **Allow ADB shell** | Root access is also revoked. |
 
-## Connection checks and automatic recovery
+By default, Tail ADB checks host approval by source Tailscale IP. To also require an ADB key already registered with Android, stop the listener and enable **Settings → Also require an Android-approved ADB key**.
 
-Version 0.2.10 adds Android 17 Mainline ADB version 373041180. That release retained previously verified ADB versions and continued to refuse unknown pairs. Compatibility errors now clarify that they concern the daemon/authentication-library pair rather than the entire OS implementation.
+To pair using a code or QR code, go to **Diagnostics → Open Android settings** and select **Wireless debugging** in Developer options. Android manages the stock connection and its permissions separately.
 
-Version 0.2.8 reduces idle work by lengthening checks while state is stable. Network changes bring checks forward. UI status polling also slows when unchanged.
+## Compatibility checks and diagnostics
 
-Version 0.2.7 improves incorrectly reported authentication failures for approved PCs. If another PC is active, the new connection waits without interrupting it and takes over after disconnection.
+At startup, Tail ADB checks the active Mainline or factory ADB daemon (`adbd`) together with its authentication library (`libadbd_auth.so`). **Diagnostics → Run diagnostics** shows both SHA-256 hashes, root access, the selected Tailscale connection, listener status, and any failure reason without restarting the listener.
 
-Use **Check selected user's Tailscale connection** on the connection screen to verify that the configured Android user's Tailscale is connected. It distinguishes connection in another user only, disconnection, and failed verification. This check changes neither the destination nor permissions.
+### What allows a normal start
 
-A network change preserves an active ADB session if the same Tailscale connection remains valid. Loss of the VPN closes the listener; retries are spaced out until connectivity returns. Commands running during an outage are not guaranteed to continue.
+Tail ADB gives priority to a fixed profile when both SHA-256 hashes and the device’s API level match. Verified examples include the [arrows We2 Plus M08](docs/compatibility/arrows-m08.md) on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) and Mainline ADB `373041180` and `373041560` on the SM-S948Q running Android 17.
 
-For automatic PC-side recovery, save the release asset `tailadb_watch.py` and use **Copy PC recovery command**. Python 3.10+ and recent Android Platform Tools are required.
+If the pair is unregistered or the API level falls outside its profile, Tail ADB runs the same two checks on API 30 and later, including API 38+.
+
+1. **Dynamic ELF64 authentication ABI audit** — Tail ADB checks that both files are valid ELF64 binaries for the device and that `adbd` depends on `libadbd_auth.so` and `libc.so`. The daemon must import the 6 required functions, and every `adbd_auth_*` import must be among the 16 functions intercepted by `libtailadb_policy.so`.
+2. **Isolated version check** — Only after the dynamic audit passes does Tail ADB run `adbd --version` as UID/GID 2000 with socket creation blocked. Retrieving the version within 1.5 seconds allows a normal start. The diagnostic result is `ABI_AUDITED`. The screen shows a message confirming both checks passed and a profile name such as `API 38 / Mainline ABI audited`.
+
+**The ELF audit and version check alone cannot verify function argument types or guarantee a connection on a physical device.** Support through Android 18 Beta 1 is based on analysis of official ARM64 images. Tail ADB separately checks process isolation and authentication when starting the listener.
+
+### Framework notifications on newer ADB versions
+
+On releases such as Android 17.2, Canary, and Android 18 Beta 1, `libadbd_auth.so` exports `adbd_auth_send_message`. Tail ADB’s `libtailadb_policy.so` intercepts both global and weak references to this function. In the isolated listener, it checks the calling process, the authentication context, and whether the data pointer is consistent with the length, then discards the one-way framework notification. This keeps Tail ADB’s custom authentication context out of the real `libadbd_auth.so`. [Compatibility and device testing (Japanese)](docs/compatibility/android17.md)
+
+### Start ignoring warning
+
+If startup fails with a compatibility error or diagnostics warn about an unverified daemon and library pair, you can try **Connection → Start ignoring warning**. **Authentication may fail or the daemon may crash.** The attempt proceeds only if you select **Start anyway** in the confirmation dialog. This option is unavailable if either file cannot be read (`READ_FAILED`).
+
+Tailscale-only binding, UID 2000 shell isolation, and host restrictions remain in effect. Approval applies only to this session, including listener restarts to apply host permission changes. Stopping the listener, starting normally, or ending the app process clears it. It never carries over to automatic startup after boot.
+
+## Automatic startup and connection recovery
+
+**Settings → Start automatically** defaults to on and preserves a saved off setting. When enabled, Tail ADB attempts to start with the saved settings and permissions after a normal boot or soft reboot. If root is unavailable, it displays an error and stops without repeatedly requesting access in the background.
+
+- **Connection → Check selected user’s Tailscale connection** distinguishes a connection under another user only, no connection, and a failed check. It leaves the destination and permissions unchanged. If multiple VPN candidates appear, check the selected user. Disconnect extra VPNs if several belong to that user.
+- If another PC is connected, a new connection waits for it to disconnect before taking over.
+- While the state is stable, Tail ADB checks the VPN and refreshes the UI less often. Network changes trigger an earlier VPN check. The listener stays active across network changes as long as the same Tailscale connection remains valid.
+- If Tail ADB can no longer verify the selected user’s VPN, it closes the listener and retries at increasing intervals. It recreates the listener once it verifies the connection again. Commands running during an outage may be interrupted.
+
+### Optional PC-side recovery
+
+If TCP connects but ADB stops responding, you can run `tailadb_watch.py` on the PC. It requires Python 3.10 or later and recent Android Platform Tools.
+
+1. Save `tailadb_watch.py` to the PC from the release assets or from `tools/tailadb_watch.py` in the source tree.
+2. Disconnect the regular ADB server from this device.
+3. Choose **Connection → Copy PC recovery command** and run the copied command in the directory where you saved the script.
 
 ```sh
 python3 tailadb_watch.py --device 100.64.0.10:5555
 ```
 
-First disconnect the ordinary ADB server from this device. The script starts a dedicated local ADB server and displays the appropriate `adb -P <port> -s <device>` command. It compares device-reported state with ADB responsiveness and restarts only its dedicated server when reconnecting does not resolve the issue. It never stops the ordinary server. Press Ctrl+C to exit. The dedicated server's port changes when restarted.
+The script starts a dedicated local ADB server and displays the `adb -P <port> -s <device>` prefix to use. It compares device-reported status with ADB responsiveness and restarts only its dedicated server if reconnecting fails to resolve the problem. Use the newly displayed port after a restart. The script never stops the regular ADB server. Press Ctrl+C to exit.
 
-The status TCP endpoint uses the port after ADB's port, or 65534 when ADB uses 65535. It is Tailscale-only and readable only by shell-approved hosts. The phone does not directly restart the PC's ADB server; the script running on the PC performs recovery.
+The status TCP port is one above the ADB port, or `65534` when ADB uses `65535`. Only shell-approved hosts can read it over Tailscale. If this port cannot be opened, ADB remains available but the PC recovery command is disabled.
 
-## Connectivity and permissions
+## Appearance and language
 
-The listener is Tailscale-only. Shell and root grants are independent per source, and unapproved hosts receive no shell. Failure to verify the Tailscale connection, selected user, or device compatibility stops the listener. See the [developer guide (Japanese)](docs/development.md) for boundaries and validation.
+- Enable **Settings → Material You** to match the Material 3 interface to your wallpaper using Dynamic Color. The app uses its standard blue theme when the switch is off or the device lacks support.
+- Under **Settings → App language**, follow the system language or choose Japanese or English for Tail ADB alone.
 
-## Source and license
+## Licenses and development
 
-The code uses the [MIT License](LICENSE). Dependency licenses are in the app and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This is not an official Tailscale app.
+Tail ADB is released under the [MIT License](LICENSE). It is not an official Tailscale app.
 
-See the [developer guide (Japanese)](docs/development.md) for builds, internals, and test environments, and [source style (Japanese)](docs/source-style.md) for formatting and checking original code.
+**Settings → Licenses** lists this app and its open-source libraries together. Search by name, license, or ID, then open an entry to view and copy the license text and any attribution notices. Dependency information is also available in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## String compatibility
+To reduce APK size, release builds use R8 optimization and resource shrinking, include native libraries only for `arm64-v8a`, and limit localized resources to Japanese and English.
 
-Handling of certain whitespace and empty strings in connection information, host lists, and saved candidates has been restored to the previous behavior.
-
-[Build environment / ビルド環境](docs/build-environment.md)
+[Developer guide (Japanese)](docs/development.md) · [Build environment](docs/build-environment.md) · [Source style (Japanese)](docs/source-style.md)
