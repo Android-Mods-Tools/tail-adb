@@ -236,7 +236,7 @@ tailadb_elf_audit_buffers(const uint8_t *adbd_buf, size_t adbd_size, const uint8
                           struct tailadb_elf_audit_result *out) {
   if (out)
     out->policy_abi = NULL;
-  if (sdk != 36 && sdk != 37)
+  if (sdk < 36)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   struct tailadb_elf_image adbd, auth;
   if (!out || adbd_size > TAILADB_ELF_ADBD_LIMIT || auth_size > TAILADB_ELF_AUTH_LIMIT ||
@@ -254,7 +254,7 @@ tailadb_elf_audit_buffers(const uint8_t *adbd_buf, size_t adbd_size, const uint8
     return status;
   status = tailadb_elf_auth_symbols(&adbd.symbols, true, &defines_message, &has_max_version);
   if (status == TAILADB_ELF_AUDIT_OK)
-    out->policy_abi = sdk == 37 && has_max_version ? "android17" : "android16";
+    out->policy_abi = sdk >= 37 && has_max_version ? "android17" : "android16";
   return status;
 }
 
@@ -290,7 +290,7 @@ tailadb_elf_audit_files(const char *adbd_path, const char *auth_path, uint16_t e
                         int sdk, struct tailadb_elf_audit_result *out) {
   if (out)
     out->policy_abi = NULL;
-  if (sdk != 36 && sdk != 37)
+  if (sdk < 36)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   size_t adbd_size = 0, auth_size = 0;
   uint8_t *adbd = tailadb_elf_read(adbd_path, TAILADB_ELF_ADBD_LIMIT, &adbd_size);

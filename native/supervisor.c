@@ -557,15 +557,6 @@ static bool prepare_adbd_probe(void) {
          !prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
 }
 
-struct daemon_check {
-  char adbd[65], auth[65];
-  char version[40];
-  const char *result;
-  const struct tailadb_daemon_profile *profile;
-  struct tailadb_daemon_profile dynamic_profile;
-  char dynamic_label[96];
-};
-
 static bool probe_daemon_version(struct daemon_check *check) {
   char *args[] = {ADBD_PATH, "--version", NULL};
   char *output = tailadb_capture_prepared(args, 256, 1500, &stopped, prepare_adbd_probe);
@@ -595,16 +586,12 @@ static void check_daemon(struct daemon_check *check) {
 
   const struct tailadb_daemon_profile *profile = tailadb_daemon_profile(check->adbd, check->auth);
 #if defined(__ANDROID__)
-  const int sdk = android_get_device_api_level();
+  check->sdk = android_get_device_api_level();
 #else
-  const int sdk = 0;
+  check->sdk = 37;
 #endif
   check->result = "ABI_MISMATCH";
-  if (profile) {
-#if defined(__ANDROID__)
-    if (!tailadb_daemon_sdk_supported(profile, sdk))
-      return;
-#endif
+  if (tailadb_daemon_sdk_supported(profile, check->sdk)) {
     check->profile = profile;
     check->result = profile->verified ? "VERIFIED" : "TRY_START";
     return;
@@ -619,7 +606,7 @@ static void check_daemon(struct daemon_check *check) {
 #endif
   struct tailadb_elf_audit_result audit;
   enum tailadb_elf_audit_status status =
-      tailadb_elf_audit_files(ADBD_PATH, ADBD_AUTH_PATH, native_machine, sdk, &audit);
+      tailadb_elf_audit_files(ADBD_PATH, ADBD_AUTH_PATH, native_machine, check->sdk, &audit);
   if (status != TAILADB_ELF_AUDIT_OK) {
     if (status == TAILADB_ELF_AUDIT_READ_FAILED)
       check->result = "READ_FAILED";
@@ -628,17 +615,8 @@ static void check_daemon(struct daemon_check *check) {
   if (!probe_daemon_version(check))
     return;
 
-  snprintf(check->dynamic_label, sizeof(check->dynamic_label), "Android %d / Mainline ABI audited",
-           sdk);
-  check->dynamic_profile = (struct tailadb_daemon_profile){
-      .label = check->dynamic_label,
-      .policy_abi = audit.policy_abi,
-      .verified = false,
-      .required_sdk = sdk,
-      .adbd_sha256 = check->adbd,
-      .auth_sha256 = check->auth,
-  };
-  check->profile = &check->dynamic_profile;
+  check->profile = tailadb_dynamic_profile(check, "Mainline ABI audited", audit.policy_abi,
+                                           check->sdk);
   check->result = "ABI_AUDITED";
 }
 
@@ -1223,7 +1201,8 @@ int main(int argc, char **argv) {
     event("NETWORK_CHECK", detail);
     return 0;
   }
-  bool daemonize = argc > 1 && !strcmp(argv[1], "--start");
+  bool force_compat = argc > 1 && !strcmp(argv[1], "--start-force-compat");
+  bool daemonize = force_compat || (argc > 1 && !strcmp(argv[1], "--start"));
   int argument = daemonize ? 2 : 1;
   if (argc != argument + 7 && argc != argument + 8) {
     event("ERROR_ARGUMENT", "");
@@ -1306,7 +1285,8 @@ int main(int argc, char **argv) {
   event("STARTING", "");
   struct daemon_check compatibility;
   check_daemon(&compatibility);
-  const struct tailadb_daemon_profile *daemon_profile = compatibility.profile;
+  const struct tailadb_daemon_profile *daemon_profile =
+      tailadb_start_profile(&compatibility, force_compat);
   if (!daemon_profile) {
     event("ERROR_COMPAT", compatibility.result);
     return 1;

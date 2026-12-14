@@ -27,10 +27,21 @@ class TailService : Service() {
         TailService.running = true
         val action: String? = if (intent == null) "" else intent.getAction()
         val stop: Boolean = "STOP" == action
+        val forceStart = ACTION_FORCE_START == action
         val applyAccess = ACTION_APPLY_ACCESS == action
         val restart: Boolean = "RESTART" == action || applyAccess
         val verify: Boolean = "VERIFY_NETWORK" == action
         val diagnose = "DIAGNOSE" == action
+        when {
+            stop -> compatOverrideActive = false
+            forceStart -> compatOverrideActive = true
+            !restart && !verify && !diagnose -> compatOverrideActive = false
+            restart && compatOverrideActive -> {
+                // 起動失敗や終了後の再起動要求に、以前の確認を引き継がない。
+                val state = State.prefs(this)!!.getString("state", null)
+                compatOverrideActive = state == "STARTING" || State.isBackendActive(state)
+            }
+        }
         if (applyAccess) {
             val state = State.prefs(this)!!
             accessUpdate = AccessUpdate(state.getString("detail", "").orEmpty(), state.getString("peer", "").orEmpty())
@@ -54,10 +65,11 @@ class TailService : Service() {
                     } else if (restart) {
                         if (runBackendCommand(this, true)) {
                             State.set(this, "STARTING", "")
-                            if (runBackendCommand(this, false) && applyAccess) waitForAccessUpdate()
+                            val started = runBackendCommand(this, false, forceCompat = compatOverrideActive)
+                            if (started && applyAccess) waitForAccessUpdate()
                         }
                     } else {
-                        runBackendCommand(this, stop)
+                        runBackendCommand(this, stop, forceCompat = forceStart)
                     }
                     if (!diagnose && !applyAccess) {
                         Thread.sleep(300)
@@ -98,9 +110,11 @@ class TailService : Service() {
 
     companion object {
         const val ACTION_APPLY_ACCESS = "APPLY_ACCESS"
+        const val ACTION_FORCE_START = "FORCE_START"
         const val ROOT_DIRECTORY: String = "/data/local/tmp/net.ryuya_dev.tailadb"
         const val REQUIRE_PAIRED_KEY = "require_paired_key"
         @JvmField @Volatile var running: Boolean = false
+        @Volatile private var compatOverrideActive: Boolean = false
         @Volatile var accessUpdate: AccessUpdate? = null
             private set
 
@@ -112,7 +126,12 @@ class TailService : Service() {
         @JvmStatic
         @JvmOverloads
         @Throws(Exception::class)
-        fun runBackendCommand(context: Context, stop: Boolean, timeoutSeconds: Long = 30): Boolean {
+        fun runBackendCommand(
+            context: Context,
+            stop: Boolean,
+            timeoutSeconds: Long = 30,
+            forceCompat: Boolean = false,
+        ): Boolean {
             val folder = context.getApplicationInfo().nativeLibraryDir
             val helper = File(folder, "libtailadb_exec.so")
             if (!helper.canExecute()) throw IOException("Missing native backend")
@@ -138,7 +157,7 @@ class TailService : Service() {
                 command =
                     ("exec " +
                         TailService.quote(helper.getAbsolutePath()) +
-                        " --start " +
+                        (if (forceCompat) " --start-force-compat " else " --start ") +
                         TailService.quote(shim.getAbsolutePath()) +
                         " " +
                         TailService.quote(su.getAbsolutePath()) +

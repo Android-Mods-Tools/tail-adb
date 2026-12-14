@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 struct tailadb_daemon_profile {
@@ -41,7 +42,48 @@ static inline const struct tailadb_daemon_profile *tailadb_daemon_profile(const 
 
 static inline bool tailadb_daemon_sdk_supported(const struct tailadb_daemon_profile *profile,
                                                 int sdk) {
-  return profile && (!profile->required_sdk || sdk == profile->required_sdk);
+  if (!profile)
+    return false;
+  if (profile->required_sdk)
+    return sdk == profile->required_sdk;
+  // SDK 指定のない旧プロファイルも、照合だけで採用するのは従来の 2 世代に限る。
+  return sdk == 36 || sdk == 37;
+}
+
+struct daemon_check {
+  char adbd[65], auth[65];
+  char version[40];
+  int sdk;
+  const char *result;
+  const struct tailadb_daemon_profile *profile;
+  struct tailadb_daemon_profile dynamic_profile;
+  char dynamic_label[96];
+};
+
+// ラベルとハッシュは呼び出し元の領域を参照するため、構築後に構造体をコピーしない。
+static inline const struct tailadb_daemon_profile *
+tailadb_dynamic_profile(struct daemon_check *check, const char *label, const char *abi,
+                        int required_sdk) {
+  snprintf(check->dynamic_label, sizeof(check->dynamic_label), "API %d / %s", check->sdk, label);
+  check->dynamic_profile = (struct tailadb_daemon_profile){
+      .label = check->dynamic_label,
+      .policy_abi = abi,
+      .verified = false,
+      .required_sdk = required_sdk,
+      .adbd_sha256 = check->adbd,
+      .auth_sha256 = check->auth,
+  };
+  return &check->dynamic_profile;
+}
+
+static inline const struct tailadb_daemon_profile *
+tailadb_start_profile(struct daemon_check *check, bool force_compat) {
+  if (!strcmp(check->result, "READ_FAILED"))
+    return NULL;
+  if (check->profile || !force_compat)
+    return check->profile;
+  return tailadb_dynamic_profile(check, "Compatibility override",
+                                 check->sdk >= 37 ? "android17" : "android16", 0);
 }
 
 #endif

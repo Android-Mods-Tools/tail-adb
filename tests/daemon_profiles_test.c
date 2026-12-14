@@ -3,7 +3,39 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void test_start_profile(void) {
+  struct daemon_check check = {.sdk = 38, .result = "READ_FAILED"};
+  assert(!tailadb_start_profile(&check, false));
+  assert(!tailadb_start_profile(&check, true));
+
+  const char *warnings[] = {"ABI_MISMATCH", "PROBE_OK", "PROBE_FAILED", "PROBE_TIMEOUT"};
+  for (size_t i = 0; i < sizeof(warnings) / sizeof(warnings[0]); i++) {
+    check.result = warnings[i];
+    assert(!tailadb_start_profile(&check, false));
+    const struct tailadb_daemon_profile *profile = tailadb_start_profile(&check, true);
+    assert(profile == &check.dynamic_profile && !profile->verified && !profile->required_sdk);
+    assert(profile->adbd_sha256 == check.adbd && profile->auth_sha256 == check.auth);
+    assert(!strcmp(profile->label, "API 38 / Compatibility override"));
+    assert(!strcmp(profile->policy_abi, "android17"));
+    assert(!tailadb_start_profile(&check, false));
+  }
+  check.sdk = 36;
+  assert(!strcmp(tailadb_start_profile(&check, true)->policy_abi, "android16"));
+  check.sdk = 37;
+  assert(!strcmp(tailadb_start_profile(&check, true)->policy_abi, "android17"));
+
+  // 監査で選んだ旧 ABI は強制開始を指定されても上書きしない。
+  check.result = "ABI_AUDITED";
+  check.profile = tailadb_dynamic_profile(&check, "Mainline ABI audited", "android16", check.sdk);
+  assert(tailadb_start_profile(&check, false) == check.profile);
+  assert(tailadb_start_profile(&check, true) == check.profile);
+  assert(!strcmp(check.profile->policy_abi, "android16"));
+  assert(!strcmp(check.profile->label, "API 37 / Mainline ABI audited"));
+  assert(check.profile->required_sdk == 37);
+}
+
 int main(void) {
+  test_start_profile();
   const char *adbd = tailadb_android16.adbd_sha256;
   const char *auth = tailadb_android16.auth_sha256;
   assert(tailadb_daemon_profile(adbd, auth) == &tailadb_android16);
@@ -14,6 +46,8 @@ int main(void) {
   assert(!tailadb_daemon_profile(NULL, auth));
   assert(!tailadb_daemon_sdk_supported(NULL, 37));
   assert(tailadb_daemon_sdk_supported(&tailadb_android16, 36));
+  assert(!tailadb_daemon_sdk_supported(&tailadb_android16, 35));
+  assert(!tailadb_daemon_sdk_supported(&tailadb_android16, 38));
 
   const struct tailadb_daemon_profile *factory =
       tailadb_daemon_profile(tailadb_android17.adbd_sha256, tailadb_android17.auth_sha256);
@@ -28,6 +62,7 @@ int main(void) {
   assert(retained == &tailadb_android17_legacy_adbd && retained->verified);
   assert(!strcmp(retained->policy_abi, "android16"));
   assert(tailadb_daemon_sdk_supported(retained, 37));
+  assert(!tailadb_daemon_sdk_supported(retained, 38));
 
   const struct tailadb_daemon_profile *mainline = &tailadb_android17_mainline_373041180;
   assert(tailadb_daemon_profile(mainline->adbd_sha256, mainline->auth_sha256) == mainline);

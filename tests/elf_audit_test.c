@@ -109,12 +109,14 @@ static void test_symbols(void) {
   expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
   expect(&adbd, &auth, 36, TAILADB_ELF_AUDIT_OK, "android16");
   expect(&adbd, &auth, 35, TAILADB_ELF_AUDIT_UNSUPPORTED_SDK, NULL);
-  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_UNSUPPORTED_SDK, NULL);
+  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_OK, "android17");
+  expect(&adbd, &auth, 39, TAILADB_ELF_AUDIT_OK, "android17");
 
   struct fixture legacy = make_elf(true, false);
   legacy.header.type = 2;
   expect(&legacy, &auth, 36, TAILADB_ELF_AUDIT_OK, "android16");
   expect(&legacy, &auth, 37, TAILADB_ELF_AUDIT_OK, "android16");
+  expect(&legacy, &auth, 38, TAILADB_ELF_AUDIT_OK, "android16");
   add_symbol(&legacy, "adbd_auth_delete", 1, false);
   add_symbol(&legacy, "adbd_auth_supports_feature", 1, false);
   add_symbol(&legacy, "adbd_auth_get_max_version@LIBADB", 1, false);
@@ -124,6 +126,7 @@ static void test_symbols(void) {
   struct fixture altered = adbd;
   add_symbol(&altered, "adbd_auth_v99_secret", 1, false);
   expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
+  expect(&altered, &auth, 38, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
   altered = adbd;
   add_symbol(&altered, "adbd_auth_new_extra@LIBADB", 2, false);
   expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNKNOWN_AUTH_SYMBOL, NULL);
@@ -144,9 +147,12 @@ static void test_symbols(void) {
   altered = adbd;
   altered.symbols[14].info = 0x12;
   expect(&altered, &auth, 37, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
+  expect(&altered, &auth, 38, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
   add_symbol(&auth, "adbd_auth_send_message", 2, false);
   expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
+  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_OK, "android17");
   add_symbol(&auth, "adbd_auth_send_message@@LIBADB", 1, true);
+  expect(&adbd, &auth, 38, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
   expect(&adbd, &auth, 37, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
   expect(&adbd, &auth, 36, TAILADB_ELF_AUDIT_UNSAFE_WEAK_SYMBOL, NULL);
   expect(&legacy, &auth, 37, TAILADB_ELF_AUDIT_OK, "android17");
@@ -241,12 +247,15 @@ static void test_files(void) {
   struct tailadb_elf_audit_result result;
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) == TAILADB_ELF_AUDIT_OK);
   assert(!strcmp(result.policy_abi, "android17"));
+  assert(tailadb_elf_audit_files(daemon, library, 183, 38, &result) == TAILADB_ELF_AUDIT_OK);
+  assert(!strcmp(result.policy_abi, "android17"));
   assert(!symlink(daemon, link));
   assert(tailadb_elf_audit_files(link, library, 183, 37, &result) == TAILADB_ELF_AUDIT_READ_FAILED);
   assert(!result.policy_abi);
   assert(tailadb_elf_audit_files(daemon, folder, 183, 37, &result) ==
          TAILADB_ELF_AUDIT_READ_FAILED);
-  assert(tailadb_elf_audit_files(NULL, NULL, 183, 38, &result) ==
+  assert(tailadb_elf_audit_files(NULL, NULL, 183, 38, &result) == TAILADB_ELF_AUDIT_READ_FAILED);
+  assert(tailadb_elf_audit_files(NULL, NULL, 183, 35, &result) ==
          TAILADB_ELF_AUDIT_UNSUPPORTED_SDK);
   assert(!ftruncate(b, 8 * 1024 * 1024 + 1));
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) ==

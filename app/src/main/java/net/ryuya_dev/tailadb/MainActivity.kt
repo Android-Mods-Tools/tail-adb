@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private var progress: CircularProgressIndicator? = null
     private var start: MaterialButton? = null
     private var stop: MaterialButton? = null
+    private lateinit var forceStart: MaterialButton
     private var copy: MaterialButton? = null
     private var companionCopy: MaterialButton? = null
     private var shellToggle: MaterialSwitch? = null
@@ -374,19 +375,7 @@ class MainActivity : AppCompatActivity() {
             button(
                 R.string.start,
                 Runnable {
-                    val number: Int
-                    try {
-                        number = port!!.getText().toString().toInt()
-                        if (number < 1024 || number > 65535) throw NumberFormatException()
-                    } catch (e: NumberFormatException) {
-                        portLayout!!.setError(getString(R.string.port_error))
-                        return@Runnable
-                    }
-                    portLayout!!.setError(null)
-                    getSharedPreferences("settings", Context.MODE_PRIVATE)
-                        .edit()
-                        .putInt("port", number)
-                        .apply()
+                    if (!savePort()) return@Runnable
                     startService(Intent(this, TailService::class.java))
                     render()
                 },
@@ -403,6 +392,46 @@ class MainActivity : AppCompatActivity() {
         controls.addView(start, LayoutParams(0, -2, 1.4f).apply { marginEnd = dp(6) })
         controls.addView(stop, LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
         panel.addView(controls, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        forceStart =
+            button(R.string.force_start, Runnable { confirmForceStart() }, M.materialButtonOutlinedStyle)
+        forceStart.visibility = View.GONE
+        panel.addView(forceStart, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
+    private fun savePort(): Boolean {
+        val number = port!!.text.toString().toIntOrNull()
+        if (number == null || number !in 1024..65535) {
+            portLayout!!.error = getString(R.string.port_error)
+            return false
+        }
+        portLayout!!.error = null
+        getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putInt("port", number).apply()
+        return true
+    }
+
+    private fun canForceCompatStart(): Boolean {
+        val prefs = State.prefs(this)!!
+        return State.canForceCompatStart(
+            prefs.getString("state", "STOPPED"),
+            prefs.getString("detail", ""),
+            prefs.getString("diagnostic_state", ""),
+            serviceRunning = TailService.running,
+        )
+    }
+
+    private fun confirmForceStart() {
+        if (!canForceCompatStart() || !savePort()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.force_start)
+            .setMessage(R.string.force_start_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.force_start_confirm) { _, _ ->
+                // ダイアログを開いている間に待受や診断結果が変わる場合がある。
+                if (canForceCompatStart()) {
+                    startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_FORCE_START))
+                }
+            }
+            .show()
     }
 
     private fun buildSettings() {
@@ -792,7 +821,7 @@ class MainActivity : AppCompatActivity() {
         if (preferences.getInt("tailscale_user", currentUserId()) == id) return
         preferences.edit().putInt("tailscale_user", id).apply()
         val state = State.prefs(this)!!.getString("state", "STOPPED")
-        if (state == "LISTENING" || state!!.startsWith("WAITING_") || state == "RETRYING")
+        if (State.isBackendActive(state))
             startService(Intent(this, TailService::class.java).setAction("RESTART"))
         render()
     }
@@ -911,28 +940,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        val code = State.prefs(this)!!.getString("state", "STOPPED")
+        val code = State.prefs(this)!!.getString("state", "STOPPED").orEmpty()
         val detail = State.prefs(this)!!.getString("detail", "")
         val accessUpdate = TailService.accessUpdate
         val active: Boolean = code == "LISTENING"
         val busy: Boolean = code == "STARTING" || code == "RETRYING" || code == "STOPPING"
-        val backend: Boolean = active || code!!.startsWith("WAITING_") || code == "RETRYING"
+        val backend = State.isBackendActive(code)
         status!!.setText(if (accessUpdate != null) R.string.state_applying_access else State.label(code))
         badge!!.setText(R.string.technical)
         val icon: Int =
             if (active) R.drawable.ic_shield
-            else (if (code!!.startsWith("ERROR_")) R.drawable.ic_error else R.drawable.ic_clock)
+            else (if (code.startsWith("ERROR_")) R.drawable.ic_error else R.drawable.ic_clock)
         shield!!.setImageResource(icon)
         badge!!.setChipIconResource(icon)
         if (active) rootState!!.setText(R.string.root_allowed)
         val color =
             MaterialColors.getColor(
                 requireNotNull(shield),
-                if (code!!.startsWith("ERROR_")) android.R.attr.colorError
+                if (code.startsWith("ERROR_")) android.R.attr.colorError
                 else androidx.appcompat.R.attr.colorPrimary,
             )
         shield!!.setColorFilter(color)
-        applyHeroTone(if (code!!.startsWith("ERROR_")) 2 else if (active) 1 else 0)
+        applyHeroTone(if (code.startsWith("ERROR_")) 2 else if (active) 1 else 0)
         progress!!.setVisibility(if (busy || accessUpdate != null) View.VISIBLE else View.GONE)
         val selectedUser =
             getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -982,10 +1011,11 @@ class MainActivity : AppCompatActivity() {
         )
         start!!.setEnabled(!TailService.running && !busy && !backend)
         stop!!.setEnabled(!TailService.running && backend)
+        forceStart.visibility = if (canForceCompatStart()) View.VISIBLE else View.GONE
         port!!.setEnabled(!TailService.running && !backend)
         requirePairedKey.isEnabled = !TailService.running && !busy && !backend &&
             code != "AUTO_STARTING"
-        renderVpnCandidates(code!!, detail!!)
+        renderVpnCandidates(code, detail!!)
         val peer = accessUpdate?.peer ?: State.prefs(this)!!.getString("peer", "")
         val accessPreferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
         val shellHosts = hostSet(accessPreferences.getString("shell_hosts", ""))

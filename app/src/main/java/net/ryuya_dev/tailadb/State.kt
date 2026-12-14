@@ -75,9 +75,25 @@ object State {
         context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
     }
 
+    private val compatibilityWarnings = setOf("ABI_MISMATCH", "PROBE_OK", "PROBE_TIMEOUT", "PROBE_FAILED")
     private val daemonCheckResults =
-        setOf("VERIFIED", "TRY_START", "ABI_AUDITED", "READ_FAILED", "ABI_MISMATCH",
-            "PROBE_OK", "PROBE_TIMEOUT", "PROBE_FAILED")
+        compatibilityWarnings + setOf("VERIFIED", "TRY_START", "ABI_AUDITED", "READ_FAILED")
+
+    internal fun isBackendActive(state: String?): Boolean =
+        state == "LISTENING" || state == "RETRYING" || state?.startsWith("WAITING_") == true
+
+    internal fun canForceCompatStart(
+        state: String?,
+        detail: String?,
+        diagnosticState: String?,
+        serviceRunning: Boolean = false,
+    ): Boolean {
+        if (serviceRunning || isBackendActive(state) || state == "STARTING" ||
+            state == "AUTO_STARTING" || state == "STOPPING") return false
+        // 前回の診断と起動結果が食い違う場合も、読み取り失敗を優先する。
+        if (detail == "READ_FAILED" || diagnosticState == "READ_FAILED") return false
+        return state == "ERROR_COMPAT" || diagnosticState in compatibilityWarnings
+    }
 
     internal data class DaemonCheck(
         val result: String,

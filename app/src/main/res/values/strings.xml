@@ -21,7 +21,7 @@
   <string name="diagnostic_checking">Checking ADB binaries and Tailscale…</string>
   <string name="diagnostic_verified">Root available · tested ADB pair detected</string>
   <string name="diagnostic_try_start">Root available · compatible ADB profile detected. Starting the listener will check isolation on this device.</string>
-  <string name="diagnostic_abi_audited">Unlisted Mainline build passed ELF auth ABI audit and version probe; ready to start</string>
+  <string name="diagnostic_abi_audited">The Mainline ADB pair passed the ELF authentication ABI audit and version check. Ready to start.</string>
   <string name="diagnostic_read_failed">Root available · one or both ADB binaries could not be read</string>
   <string name="diagnostic_probe_ok">The ADB binary ran in isolation. Connection authentication for this pair is unverified.</string>
   <string name="diagnostic_probe_timeout">The isolated ADB probe timed out.</string>
@@ -31,6 +31,9 @@
   <string name="diagnostic_failed">Could not run diagnostics through root. Check the app’s root permission.</string>
   <string name="start">Start ADB</string>
   <string name="stop">Stop</string>
+  <string name="force_start">Start ignoring warning</string>
+  <string name="force_start_message">Attempt to start with an unverified ADB daemon or authentication library pair. Authentication failures or daemon crashes may occur.\n\nTailscale-only binding, UID 2000 shell isolation, and host restrictions remain enforced. This override applies only to this session and is not used for auto-start.</string>
+  <string name="force_start_confirm">Start anyway</string>
   <string name="port">Port</string>
   <string name="port_error">Enter a port between 1024 and 65535</string>
   <string name="copy">Copy command</string>
@@ -39,7 +42,7 @@
   <string name="instructions">Connect Tailscale on this phone first, then start ADB. Run the command below from your computer. A new host remains unauthorized until you allow shell access here.</string>
   <string name="scope">This app’s listener is bound to the verified Tailscale VPN interface and address. It does not change Android’s wireless debugging setting or existing ADB listeners.</string>
   <string name="root_hint">Root is required to start the isolated ADB process. It is requested automatically when the app opens.</string>
-  <string name="compatibility">Requires a compatible Android 16 or 17 ADB daemon and authentication library, and KernelSU with no-new-privileges support.</string>
+  <string name="compatibility">Requires Android 16 or later, a compatible ADB daemon and authentication library, and KernelSU with no-new-privileges support.</string>
   <string name="isolation">ADB shell network operations run in an isolated network namespace. Normal apps retain their own network access. Standard Android wireless debugging can be turned off independently.</string>
   <string name="licenses">Licenses</string>
   <string name="language">App language</string>
