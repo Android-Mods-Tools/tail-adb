@@ -38,6 +38,10 @@ int main(void) {
 
   int peer[2];
   assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, peer));
+  assert(tailadb_session_wait_poll_timeout(&state, peer[0], 0) == 2);
+  assert(tailadb_session_wait_poll_timeout(&state, peer[0], 20) == 2);
+  assert(tailadb_session_wait_signal(&state));
+  assert(tailadb_session_wait_poll_timeout(&state, peer[0], 500) == 1);
   struct waiter waiter = {.state = &state, .peer = peer[0], .result = -2};
   pthread_t thread;
   assert(!pthread_create(&thread, NULL, wait_for_slot, &waiter));
@@ -67,6 +71,9 @@ int main(void) {
   close(peer[1]);
   assert(!pthread_join(thread, NULL));
   assert(atomic_load(&waiter.result) == 0);
+  assert(tailadb_session_wait_signal(&state));
+  assert(tailadb_session_wait_poll_timeout(&state, peer[0], 500) == 0);
+  assert(tailadb_session_wait_poll_timeout(&state, -1, 0) == 1);
 #else
   // Darwin poll does not report an unread TCP half-close with an empty event mask.
   // The Linux/Android integration test covers the production POLLRDHUP path.

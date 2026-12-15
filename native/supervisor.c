@@ -66,7 +66,9 @@ enum control_type {
   CONTROL_CONNECTED = 2,
   CONTROL_CLOSED = 3,
   CONTROL_BROKER = 4,
-  CONTROL_FAILURE = 5
+  CONTROL_FAILURE = 5,
+  CONTROL_PROBE = 6,
+  CONTROL_PONG = 7
 };
 
 struct control_message {
@@ -1115,7 +1117,31 @@ struct backend {
   uint32_t peer;
   uint8_t token[TOKEN_BYTES];
   bool active;
+  int64_t probe_sent_at, probe_deadline;
 };
+
+static void clear_backend_peer(struct backend *backend) {
+  backend->probe_sent_at = backend->probe_deadline = 0;
+  backend->active = false;
+  backend->peer = 0;
+  secure_zero(backend->token, sizeof(backend->token));
+  event("PEER_CLOSED", "");
+}
+
+static void maybe_probe_backend(struct backend *backend, int64_t now, bool active_tcp_probe) {
+  if (backend->child <= 0 || backend->control < 0 || !backend->active || backend->probe_deadline ||
+      (backend->probe_sent_at && now - backend->probe_sent_at < 5000))
+    return;
+  struct control_message message = {.type = CONTROL_PROBE, .peer = active_tcp_probe ? 1U : 0U};
+  ssize_t sent;
+  do {
+    sent = send(backend->control, &message, sizeof(message), MSG_DONTWAIT | MSG_NOSIGNAL);
+  } while (sent < 0 && errno == EINTR);
+  if (sent == sizeof(message) || (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
+    backend->probe_sent_at = now;
+    backend->probe_deadline = now + 5000;
+  }
+}
 
 static void drop_backend(struct backend *backend) {
   reap(backend->child);
@@ -1125,11 +1151,8 @@ static void drop_backend(struct backend *backend) {
   if (backend->control >= 0)
     close(backend->control);
   backend->listener = backend->control = -1;
-  backend->active = false;
-  backend->peer = 0;
-  secure_zero(backend->token, sizeof(backend->token));
+  clear_backend_peer(backend);
   memset(&backend->vpn, 0, sizeof(backend->vpn));
-  event("PEER_CLOSED", "");
 }
 
 static bool recover_child(struct backend *backend, struct tailadb_recovery *recovery) {
@@ -1144,7 +1167,7 @@ static bool recover_child(struct backend *backend, struct tailadb_recovery *reco
 
 // Read-only companion channel, bound to the same verified VPN as ADB. No remote command or
 // authorization mutation is accepted. Only existing shell-authorized Tailscale hosts receive data.
-static void health_reply(int listener, const struct backend *backend,
+static void health_reply(int listener, struct backend *backend,
                          const struct authorization *allowed) {
   for (int i = 0; i < 4; i++) {
     struct sockaddr_in peer = {0};
@@ -1154,6 +1177,8 @@ static void health_reply(int listener, const struct backend *backend,
       return;
     if (length == sizeof(peer) && peer.sin_family == AF_INET &&
         host_allowed(allowed, peer.sin_addr.s_addr)) {
+      if (backend->active)
+        maybe_probe_backend(backend, tailadb_now_ms(), true);
       const char *state = !backend->child                         ? "WAITING"
                           : !backend->active                      ? "READY"
                           : backend->peer == peer.sin_addr.s_addr ? "CHECK_ADB_SERVER"
@@ -1506,6 +1531,8 @@ int main(int argc, char **argv) {
         recovery.retry_at = 0;
       }
       if (available && backend.child) {
+        if (backend.active)
+          maybe_probe_backend(&backend, tailadb_now_ms(), false);
         char info[160];
         snprintf(info, sizeof(info), "%s:%ld\t%s\t%u\t%llu\t%d", next.ip, port, next.iface,
                  next.uid / 100000, (unsigned long long)next.handle, health >= 0 ? health_port : 0);
@@ -1521,7 +1548,10 @@ int main(int argc, char **argv) {
                             {.fd = backend.control, .events = POLLIN | POLLHUP},
                             {.fd = health, .events = POLLIN}};
     // Absolute deadlines prevent peer/control traffic from starving VPN inspection.
-    int timeout = tailadb_poll_timeout(&recovery, tailadb_now_ms());
+    int64_t now = tailadb_now_ms();
+    int timeout = tailadb_poll_timeout(&recovery, now);
+    if (backend.probe_deadline && backend.probe_deadline - now < timeout)
+      timeout = backend.probe_deadline <= now ? 0 : (int)(backend.probe_deadline - now);
     int result = poll(fds, 4, timeout);
     if (result < 0 && errno != EINTR) {
       event("ERROR_POLL", "");
@@ -1624,16 +1654,15 @@ int main(int argc, char **argv) {
                    : host_allowed(&shell_authorization, backend.peer) ? "SHELL"
                                                                       : "PENDING");
           event("PEER", detail);
-        } else if (message.type == CONTROL_CLOSED) {
-          if (header) {
+        } else if (message.type == CONTROL_CLOSED || message.type == CONTROL_PONG) {
+          if (header || (packet.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
             stopped = 1;
             event("ERROR_CONTROL", "");
             continue;
           }
-          backend.active = false;
-          backend.peer = 0;
-          secure_zero(backend.token, sizeof(backend.token));
-          event("PEER_CLOSED", "");
+          backend.probe_deadline = 0;
+          if (message.type == CONTROL_CLOSED || (!message.peer && backend.active))
+            clear_backend_peer(&backend);
         } else if (message.type == CONTROL_BROKER && valid_broker && backend.active &&
                    constant_equal(message.token, backend.token, TOKEN_BYTES)) {
           start_broker_session(broker_client, host_allowed(&root_authorization, backend.peer),
@@ -1663,6 +1692,12 @@ int main(int argc, char **argv) {
     if (fds[2].revents & POLLNVAL) {
       event("ERROR_CONTROL", "");
       stopped = 1;
+    }
+    // VPN 検査中に届いた応答も先に処理してから期限を判定する。
+    if (!stopped && backend.probe_deadline && tailadb_now_ms() >= backend.probe_deadline) {
+      if (!recover_child(&backend, &recovery))
+        break;
+      continue;
     }
     if (!stopped && (fds[3].revents & POLLIN))
       health_reply(health, &backend, &shell_authorization);

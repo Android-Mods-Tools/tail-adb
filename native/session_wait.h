@@ -6,6 +6,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
 #include <unistd.h>
 
 // One listener thread waits for the current authenticated transport to close.
@@ -45,9 +47,23 @@ static inline bool tailadb_session_wait_signal(const struct tailadb_session_wait
   return result == 1 || (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
-// Return 1 for a slot-change notification, 0 for a disconnected waiting peer,
-// and -1 on failure. Do not consume CNXN or any other unauthenticated peer data.
-static inline int tailadb_session_wait_poll(const struct tailadb_session_wait *state, int peer) {
+static inline int64_t tailadb_wait_now_ms(void) {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now))
+    return -1;
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+// 未認証データには触れず、通知は 1、切断は 0、期限切れは 2、失敗は -1 を返す。
+static inline int tailadb_session_wait_poll_timeout(const struct tailadb_session_wait *state,
+                                                    int peer, int timeout_ms) {
+  int64_t deadline = 0;
+  if (timeout_ms > 0) {
+    int64_t now = tailadb_wait_now_ms();
+    if (now < 0)
+      return -1;
+    deadline = now + timeout_ms;
+  }
   short peer_events = 0;
 #ifdef POLLRDHUP
   peer_events |= POLLRDHUP;
@@ -55,11 +71,21 @@ static inline int tailadb_session_wait_poll(const struct tailadb_session_wait *s
   struct pollfd descriptors[] = {{.fd = peer, .events = peer_events},
                                  {.fd = state->read_fd, .events = POLLIN}};
   for (;;) {
-    int result = poll(descriptors, 2, -1);
+    int result = poll(descriptors, 2, timeout_ms);
+    if (!result)
+      return 2;
     if (result < 0) {
-      if (errno == EINTR)
-        continue;
-      return -1;
+      if (errno != EINTR)
+        return -1;
+      if (timeout_ms >= 0) {
+        int64_t now = tailadb_wait_now_ms();
+        if (now < 0)
+          return -1;
+        if (now >= deadline)
+          return 2;
+        timeout_ms = (int)(deadline - now);
+      }
+      continue;
     }
     short gone = POLLHUP | POLLERR | POLLNVAL;
 #ifdef POLLRDHUP
@@ -84,6 +110,10 @@ static inline int tailadb_session_wait_poll(const struct tailadb_session_wait *s
       }
     }
   }
+}
+
+static inline int tailadb_session_wait_poll(const struct tailadb_session_wait *state, int peer) {
+  return tailadb_session_wait_poll_timeout(state, peer, -1);
 }
 
 #endif

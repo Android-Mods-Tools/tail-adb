@@ -19,6 +19,7 @@ def main():
             "network_recovery",
             "bounded_command",
             "session_wait",
+            "transport_watchdog",
             "package_uids",
         ):
             output = Path(folder) / name

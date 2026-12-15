@@ -69,19 +69,37 @@ int main(void) {
   struct sockaddr_in address;
   int listener = loopback(&address);
   struct backend backend = {.child = 42, .listener = -1, .control = -1};
+  int pair[2];
+  assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair));
+  backend.control = pair[0];
+  struct control_message probe;
   struct authorization allow = {0};
+  backend.active = true;
   health(listener, &address, &backend, &allow, ""); // Unknown hosts receive no state.
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
+  backend.active = false;
   // Loopback stands in for the VPN source inside this host-only test. Production allowlists can
   // only be populated by parse_authorization, which rejects all non-Tailscale addresses.
   assert(!parse_authorization("127.0.0.1", &allow));
   allow.count = 1;
   allow.addresses[0].s_addr = htonl(INADDR_LOOPBACK);
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tREADY\t42\n");
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
   backend.active = true;
   backend.peer = htonl(INADDR_LOOPBACK);
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tCHECK_ADB_SERVER\t42\n");
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe));
+  assert(probe.type == CONTROL_PROBE && probe.peer == 1);
+  assert(backend.probe_deadline == backend.probe_sent_at + 5000);
   backend.peer = inet_addr("100.64.0.12");
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tOTHER_HOST\t42\n");
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
+  backend.probe_deadline = 0;
+  maybe_probe_backend(&backend, backend.probe_sent_at + 4999, false);
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
+  maybe_probe_backend(&backend, backend.probe_sent_at + 5000, false);
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe));
+  assert(probe.type == CONTROL_PROBE && !probe.peer);
   backend.child = 0;
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tWAITING\t0\n");
 
@@ -89,29 +107,41 @@ int main(void) {
   assert(client >= 0 && !connect(client, (struct sockaddr *)&address, sizeof(address)));
   int accepted = accept(listener, NULL, NULL);
   assert(accepted >= 0 && tailadb_transport_health(accepted));
-  int options[][3] = {{SOL_SOCKET, SO_KEEPALIVE, 1},
-                      {IPPROTO_TCP, TCP_KEEPIDLE, 30},
-                      {IPPROTO_TCP, TCP_KEEPINTVL, 10},
-                      {IPPROTO_TCP, TCP_KEEPCNT, 3},
-                      {IPPROTO_TCP, TCP_USER_TIMEOUT, 45000}};
-  for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
-    int value = 0;
-    socklen_t size = sizeof(value);
-    assert(!getsockopt(accepted, options[i][0], options[i][1], &value, &size));
-    assert(value == options[i][2]);
+  struct stat st;
+  assert(!fstat(accepted, &st));
+  assert(tailadb_transport_inspect(accepted, st.st_dev, st.st_ino) == TAILADB_TRANSPORT_LIVE);
+  int options[][4] = {{SOL_SOCKET, SO_KEEPALIVE, 1, 1},
+                      {IPPROTO_TCP, TCP_KEEPIDLE, 30, 2},
+                      {IPPROTO_TCP, TCP_KEEPINTVL, 10, 2},
+                      {IPPROTO_TCP, TCP_KEEPCNT, 3, 3},
+                      {IPPROTO_TCP, TCP_USER_TIMEOUT, 45000, 8000}};
+  for (int phase = 0; phase < 3; phase++) {
+    bool fast = phase == 1;
+    assert(fast ? tailadb_transport_probe_profile(accepted) : tailadb_transport_health(accepted));
+    for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+      int value = 0;
+      socklen_t size = sizeof(value);
+      assert(!getsockopt(accepted, options[i][0], options[i][1], &value, &size));
+      assert(value == options[i][fast ? 3 : 2]);
+    }
   }
   close(client);
+  struct pollfd ended = {.fd = accepted, .events = POLLRDHUP};
+  assert(poll(&ended, 1, 1000) == 1);
+  assert(tailadb_transport_inspect(accepted, st.st_dev, st.st_ino) == TAILADB_TRANSPORT_DEAD);
+  close(accepted);
+  assert(tailadb_transport_inspect(accepted, st.st_dev, st.st_ino) == TAILADB_TRANSPORT_GONE);
+  assert(dup2(listener, accepted) == accepted);
+  assert(tailadb_transport_inspect(accepted, st.st_dev, st.st_ino) == TAILADB_TRANSPORT_GONE);
   close(accepted);
 
-  int pair[2];
-  assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair));
   backend.listener = listener;
   backend.control = pair[0];
   backend.active = true;
   memset(backend.token, 0x41, sizeof(backend.token));
   drop_backend(&backend);
   assert(backend.child == 0 && backend.listener == -1 && backend.control == -1 && !backend.active);
-  assert(!backend.peer);
+  assert(!backend.peer && !backend.probe_sent_at && !backend.probe_deadline);
   for (size_t i = 0; i < sizeof(backend.token); i++)
     assert(!backend.token[i]);
   assert(fcntl(listener, F_GETFD) < 0 && errno == EBADF);
