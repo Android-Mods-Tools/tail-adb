@@ -3,7 +3,9 @@ package net.ryuya_dev.tailadb
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import java.io.BufferedReader
 import java.io.File
@@ -21,11 +23,32 @@ import kotlin.jvm.JvmStatic
 
 class TailService : Service() {
     private val work: ExecutorService? = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var latestStartId = 0
+    private var pendingApplyAccess = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (TailService.running) return Service.START_NOT_STICKY
+        latestStartId = startId
+        val action = intent?.action
+        if (TailService.running) {
+            if (action == ACTION_APPLY_ACCESS) pendingApplyAccess = true
+            return Service.START_NOT_STICKY
+        }
+        if (action == ACTION_APPLY_ACCESS && !canApplyAccess()) {
+            stopSelf(startId)
+            return Service.START_NOT_STICKY
+        }
         TailService.running = true
-        val action: String? = if (intent == null) "" else intent.getAction()
+        startCommand(action)
+        return Service.START_NOT_STICKY
+    }
+
+    private fun canApplyAccess(): Boolean {
+        val state = State.prefs(this)!!.getString("state", null)
+        return state == "STARTING" || state == "AUTO_STARTING" || State.isBackendActive(state)
+    }
+
+    private fun startCommand(action: String?) {
         val stop: Boolean = "STOP" == action
         val forceStart = ACTION_FORCE_START == action
         val applyAccess = ACTION_APPLY_ACCESS == action
@@ -47,6 +70,7 @@ class TailService : Service() {
             accessUpdate = AccessUpdate(state.getString("detail", "").orEmpty(), state.getString("peer", "").orEmpty())
         }
         if (diagnose) State.setDiagnosticState(this, "CHECKING")
+        if (verify) sendBroadcast(Intent(State.ACTION).setPackage(packageName))
         if (!verify && !diagnose) State.set(this, if (stop || restart) "STOPPING" else "STARTING", "")
         work!!.execute(
             Runnable {
@@ -79,14 +103,26 @@ class TailService : Service() {
                     if (diagnose) State.setDiagnosticState(this, "FAILED")
                     else State.set(this, "ERROR_PROCESS", error.javaClass.getSimpleName())
                 } finally {
-                    if (applyAccess) accessUpdate = null
-                    TailService.running = false
-                    sendBroadcast(Intent(State.ACTION).setPackage(getPackageName()))
-                    stopSelf(startId)
+                    main.post { finishCommand(stop) }
                 }
             },
         )
-        return Service.START_NOT_STICKY
+    }
+
+    private fun finishCommand(stop: Boolean) {
+        // 受付と完了をメインスレッドに揃え、保留中の変更は最新の設定でまとめて反映する。
+        accessUpdate = null
+        if (pendingApplyAccess) {
+            pendingApplyAccess = false
+            // 停止後は次回の起動時に設定を読み込む。
+            if (!stop && canApplyAccess()) {
+                startCommand(ACTION_APPLY_ACCESS)
+                return
+            }
+        }
+        TailService.running = false
+        sendBroadcast(Intent(State.ACTION).setPackage(packageName))
+        stopSelf(latestStartId)
     }
 
     private fun waitForAccessUpdate() {
@@ -150,8 +186,10 @@ class TailService : Service() {
                 val port = settings.getInt("port", 5555)
                 val currentUser: Int = android.os.Process.myUid() / 100000
                 val selectedUser = settings.getInt("tailscale_user", currentUser)
-                val shellAllowed = settings.getString("shell_hosts", "")
-                val rootAllowed = settings.getString("allowed_hosts", "")
+                // 権限変更と重なっても shell と root は同じ時点の設定を使う。
+                val access = settings.all
+                val shellAllowed = access["shell_hosts"] as? String ?: ""
+                val rootAllowed = access["allowed_hosts"] as? String ?: ""
                 val authMode =
                     if (settings.getBoolean(REQUIRE_PAIRED_KEY, false)) "paired-key" else "host"
                 command =
@@ -168,9 +206,9 @@ class TailService : Service() {
                         " " +
                         selectedUser +
                         " " +
-                        TailService.quote(if (shellAllowed == null) "" else shellAllowed) +
+                        TailService.quote(shellAllowed) +
                         " " +
-                        TailService.quote(if (rootAllowed == null) "" else rootAllowed) +
+                        TailService.quote(rootAllowed) +
                         " " + authMode)
             }
             val process =
@@ -227,6 +265,7 @@ class TailService : Service() {
                 val success = process.exitValue() == 0
                 if (!success && !nativeError)
                     throw IOException("Root command failed")
+                if (success && !nativeError) MainActivity.confirmRoot()
                 return success && !nativeError
             } finally {
                 process.destroyForcibly()
@@ -245,6 +284,7 @@ class TailService : Service() {
                     if (!line!!.startsWith("TAILADB\t")) continue
                     val fields = line!!.split("\t".toRegex(), limit = 3).toTypedArray()
                     if (fields.size < 2 || !fields[1].matches("[A-Z_]{2,40}".toRegex())) continue
+                    if (State.isBackendActive(fields[1])) MainActivity.confirmRoot()
                     nativeError = nativeError or fields[1].startsWith("ERROR_")
                     if (fields[1] == "NETWORK_CHECK") {
                         State.setNetworkCheck(context!!, if (fields.size > 2) fields[2] else "")

@@ -32,7 +32,6 @@ static void tcp_pair(int *server, int *client) {
   *client = socket(AF_INET, SOCK_STREAM, 0);
   assert(*client >= 0 && !connect(*client, (struct sockaddr *)&local, sizeof(local)));
   // Bypass the interposed listener wrapper; accepted() is the function under test.
-  int (*real_accept)(int, struct sockaddr *, socklen_t *) = dlsym(RTLD_NEXT, "accept");
   *server = real_accept(listener, NULL, NULL);
   assert(*server >= 0);
   close(listener);
@@ -43,6 +42,43 @@ static struct control_message receive_control(int fd, enum control_type expected
   assert(recv(fd, &message, sizeof(message), 0) == sizeof(message));
   assert(message.type == (unsigned)expected);
   return message;
+}
+
+static void *update_session(void *arg) {
+  atomic_bool *locked = arg;
+  assert(!pthread_mutex_lock(&session_lock));
+  atomic_store(locked, true);
+  usleep(100000);
+  token_valid = true;
+  assert(!pthread_mutex_unlock(&session_lock));
+  return NULL;
+}
+
+static void check_fork_during_update(int receiver) {
+  pthread_t thread;
+  atomic_bool locked = false;
+  assert(!pthread_create(&thread, NULL, update_session, &locked));
+  while (!atomic_load(&locked))
+    usleep(1000);
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    alarm(3);
+    assert(!pthread_mutex_trylock(&session_lock));
+    assert(!pthread_mutex_unlock(&session_lock));
+    // 存在しないパスで、実行せずにブローカーの受け渡しと失敗時の close まで確認する。
+    char *env[] = {NULL};
+    assert(execle("", "test", (char *)NULL, env) == -1 && errno == ENOENT);
+    _exit(0);
+  }
+  assert(!pthread_join(thread, NULL));
+  int status;
+  assert(waitpid(child, &status, 0) == child);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  receive_control(receiver, CONTROL_BROKER);
+  assert(!pthread_mutex_trylock(&session_lock));
+  token_valid = false;
+  assert(!pthread_mutex_unlock(&session_lock));
 }
 
 static void *run_watchdog(void *unused) {
@@ -83,6 +119,7 @@ static void check_stalled_teardown(struct sockaddr_in peer, int receiver) {
 }
 
 int main(void) {
+  init_hooks();
   alarm(25);
   assert(tailadb_session_wait_init(&session_wait));
   int control[2];
@@ -90,6 +127,7 @@ int main(void) {
   control_fd = control[0];
   daemon_pid = getpid();
   configured = true;
+  check_fork_during_update(control[1]);
 
   int first, first_client;
   tcp_pair(&first, &first_client);

@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
     private var registered: Boolean = false
     private var renderingAccess: Boolean = false
     private var statusRefresh: StatusRefreshLoop? = null
+    private val retryRoot = Runnable { requestRoot() }
+    private var stoppedDuringRootCheck = false
     private val receiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
@@ -188,10 +190,6 @@ class MainActivity : AppCompatActivity() {
         nav.selectedItemId = saved?.getInt("page", 1) ?: 1
         settingsScroll?.post { settingsScroll?.scrollTo(0, saved?.getInt("settingsOffset") ?: 0) }
         render()
-        if (!MainActivity.requestedRoot && !TailService.running) {
-            MainActivity.requestedRoot = true
-            requestRoot()
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -613,38 +611,40 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestRoot() {
-        Thread(
-                Runnable {
-                    var allowed: Boolean = false
-                    try {
-                        val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
-                        if (p.waitFor(30, TimeUnit.SECONDS))
-                            allowed =
-                                p.exitValue() == 0 &&
-                                    p.inputStream.bufferedReader().use { reader ->
-                                        reader.readText().contains("uid=0(")
-                                    }
-                        else p.destroy()
-                    } catch (ignored: Exception) {}
-                    val result: Boolean = allowed
-                    MainActivity.rootAvailable = result
-                    runOnUiThread(
-                        Runnable {
-                            if (!isDestroyed()) {
-                                rootState!!.setText(
-                                    if (result) R.string.root_allowed else R.string.state_root,
-                                )
-                                if (result) statusRefresh?.changed()
-                                if (!result && !TailService.running)
-                                    State.set(this, "ERROR_ROOT", "")
-                                render()
-                            }
-                        },
-                    )
-                },
-                "TailAdbRootCheck",
-            )
-            .start()
+        if (!registered || rootAvailable || rootCheckInFlight || TailService.running) return
+        val delay = nextRootCheckAt - SystemClock.elapsedRealtime()
+        if (delay > 0) {
+            // 許可ダイアログから戻った直後に再び要求しない。
+            if (!stoppedDuringRootCheck) root.postDelayed(retryRoot, delay)
+            return
+        }
+        rootCheckInFlight = true
+        rootState!!.setText(R.string.root_checking)
+        Thread({
+            val allowed = try {
+                val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
+                try {
+                    p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0 &&
+                        p.inputStream.bufferedReader().use { it.readText().contains("uid=0(") }
+                } finally {
+                    p.destroyForcibly()
+                }
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread {
+                rootCheckInFlight = false
+                // 確認中にサービスが取得した権限を、遅れて届いた失敗で取り消さない。
+                if (allowed) confirmRoot()
+                if (rootAvailable) {
+                    sendBroadcast(Intent(State.ACTION).setPackage(packageName))
+                } else {
+                    nextRootCheckAt = SystemClock.elapsedRealtime() + ROOT_RETRY_DELAY_MS
+                    if (!TailService.running) State.set(this, "ERROR_ROOT", "")
+                    if (registered) render()
+                }
+            }
+        }, "TailAdbRootCheck").start()
     }
 
     private fun setCurrentPeerAccess(preference: String, allowed: Boolean) {
@@ -717,6 +717,7 @@ class MainActivity : AppCompatActivity() {
             val shellAccess = switchRow()
             shellAccess.setText(R.string.shell_access)
             shellAccess.setChecked(shell.contains(host))
+            shellAccess.isEnabled = !TailService.running
             shellAccess.setOnCheckedChangeListener(
                 OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                     setHostAccess(host, "shell_hosts", checked)
@@ -726,6 +727,7 @@ class MainActivity : AppCompatActivity() {
             val rootAccess = switchRow()
             rootAccess.setText(R.string.root_access)
             rootAccess.setChecked(root.contains(host))
+            rootAccess.isEnabled = !TailService.running
             rootAccess.setOnCheckedChangeListener(
                 OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                     if (checked) confirmRootAccess(host) {
@@ -952,7 +954,14 @@ class MainActivity : AppCompatActivity() {
             else (if (code.startsWith("ERROR_")) R.drawable.ic_error else R.drawable.ic_clock)
         shield!!.setImageResource(icon)
         badge!!.setChipIconResource(icon)
-        if (active) rootState!!.setText(R.string.root_allowed)
+        rootState!!.setText(
+            when {
+                rootAvailable -> R.string.root_allowed
+                rootCheckInFlight -> R.string.root_checking
+                code == "ERROR_ROOT" || nextRootCheckAt > 0 -> R.string.state_root
+                else -> R.string.root_checking
+            },
+        )
         val color =
             MaterialColors.getColor(
                 requireNotNull(shield),
@@ -1091,18 +1100,21 @@ class MainActivity : AppCompatActivity() {
                     )
                 },
                 refresh = {
-                    if (MainActivity.rootAvailable)
+                    if (rootAvailable && !TailService.running)
                         TailService.refreshState(getApplicationContext())
                     runOnUiThread {
                         if (statusRefresh != null && !isFinishing) render()
                     }
                 },
             )
+        requestRoot()
         statusRefresh!!.changed()
         render()
     }
 
     override fun onStop() {
+        stoppedDuringRootCheck = rootCheckInFlight
+        root.removeCallbacks(retryRoot)
         if (registered) {
             unregisterReceiver(receiver)
             registered = false
@@ -1276,7 +1288,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private var requestedRoot: Boolean = false
+        private const val ROOT_RETRY_DELAY_MS = 5_000L
+        private var rootCheckInFlight = false
+        private var nextRootCheckAt = 0L
         @Volatile private var rootAvailable: Boolean = false
+
+        internal fun confirmRoot() {
+            rootAvailable = true
+        }
     }
 }

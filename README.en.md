@@ -23,7 +23,7 @@ No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not unlock the 
 If you already have an ADB connection from your PC, you can also use the command below to install or update the app.
 
 ```sh
-adb install -r TailAdb-0.2.33-release.apk
+adb install -r TailAdb-0.2.35-release.apk
 ```
 
 Tail ADB requests root access automatically on first launch. If you deny the request, tap the error to see instructions under **Details**. Grant Tail ADB root access in your root manager, return to the app, and tap **Start ADB**.

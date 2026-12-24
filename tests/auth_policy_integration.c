@@ -139,6 +139,7 @@ static void expect_rejection(int operation) {
 }
 
 int main(void) {
+  init_hooks();
   configured = true;
   daemon_pid = getpid();
   check_key_snapshot();

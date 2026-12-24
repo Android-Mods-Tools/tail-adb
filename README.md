@@ -23,7 +23,7 @@ Xposed、LSPosed、Vector のスコープ設定は不要です。ブートロー
 すでに PC から ADB 接続できる場合は、次のコマンドでもインストール・更新できます。
 
 ```sh
-adb install -r TailAdb-0.2.33-release.apk
+adb install -r TailAdb-0.2.35-release.apk
 ```
 
 初回起動時に Tail ADB が root 権限を自動で要求します。拒否した場合は、エラー表示をタップすると「詳細」に許可手順が表示されます。root 管理アプリで Tail ADB を許可し、アプリに戻って「ADBを開始」を押してください。

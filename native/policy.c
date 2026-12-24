@@ -76,6 +76,23 @@ static unsigned next_transport_fd = 128;
 static uint8_t active_token[TOKEN_BYTES];
 static char shell_path[PATH_MAX + 160];
 static pthread_mutex_t session_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int (*real_execve)(const char *, char *const[], char *const[]);
+static int (*real_close)(int);
+static int (*real_fdsan_close)(int, uint64_t);
+static int (*real_shutdown)(int, int);
+static int (*real_accept)(int, struct sockaddr *, socklen_t *);
+static int (*real_accept4)(int, struct sockaddr *, socklen_t *, int);
+static int (*real_access)(const char *, int);
+static const prop_info *(*real_property_find)(const char *);
+static void (*real_property_read_callback)(const prop_info *,
+                                           void (*)(void *, const char *, const char *, uint32_t),
+                                           void *);
+static int (*real_property_get)(const char *, char *);
+static uint32_t (*real_property_serial)(const prop_info *);
+static bool (*real_property_wait)(const prop_info *, uint32_t, uint32_t *, const struct timespec *);
+static int (*real_property_set)(const char *, const char *);
+
 static struct tailadb_session_wait session_wait = {.read_fd = -1, .write_fd = -1};
 
 static struct tailadb_session_wait watchdog_wake = {.read_fd = -1, .write_fd = -1};
@@ -460,7 +477,55 @@ static int fake_index(const prop_info *pi) {
   return -1;
 }
 
+// fork 時にセッションの更新を止め、親子でそれぞれロックを解放する。
+static void atfork_prepare(void) {
+  pthread_mutex_lock(&session_lock);
+}
+
+static void atfork_parent(void) {
+  pthread_mutex_unlock(&session_lock);
+}
+
+static void atfork_child(void) {
+  pthread_mutex_unlock(&session_lock);
+}
+
+static void install_hooks(void) {
+  // 子プロセスではローダーのロックを取らない。
+  real_execve = dlsym(RTLD_NEXT, "execve");
+  real_close = dlsym(RTLD_NEXT, "close");
+  real_fdsan_close = dlsym(RTLD_NEXT, "android_fdsan_close_with_tag");
+  real_shutdown = dlsym(RTLD_NEXT, "shutdown");
+  real_accept = dlsym(RTLD_NEXT, "accept");
+  real_accept4 = dlsym(RTLD_NEXT, "accept4");
+  real_access = dlsym(RTLD_NEXT, "access");
+  real_property_find = dlsym(RTLD_NEXT, "__system_property_find");
+  real_property_read_callback = dlsym(RTLD_NEXT, "__system_property_read_callback");
+  real_property_get = dlsym(RTLD_NEXT, "__system_property_get");
+  real_property_serial = dlsym(RTLD_NEXT, "__system_property_serial");
+  real_property_wait = dlsym(RTLD_NEXT, "__system_property_wait");
+  real_property_set = dlsym(RTLD_NEXT, "__system_property_set");
+  if (!real_execve || !real_close || !real_shutdown || !real_accept || !real_accept4 ||
+      !real_access)
+    die(120);
+#ifdef __ANDROID__
+  if (!real_fdsan_close || !real_property_find || !real_property_read_callback ||
+      !real_property_get || !real_property_serial || !real_property_wait || !real_property_set)
+    die(120);
+#endif
+  if (pthread_atfork(atfork_prepare, atfork_parent, atfork_child))
+    die(120);
+}
+
+static void init_hooks(void) {
+  // 他ライブラリのコンストラクタから先に呼ばれた場合にも備える。
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  if (!configured && pthread_once(&once, install_hooks))
+    die(120);
+}
+
 __attribute__((constructor)) static void configure(void) {
+  init_hooks();
   const char *ip = getenv("TAILADB_IP"), *port = getenv("TAILADB_PORT"), *fd = getenv("TAILADB_FD"),
              *control = getenv("TAILADB_CONTROL_FD"), *su_directory = getenv("TAILADB_SU_DIR"),
              *shell_hosts = getenv("TAILADB_ALLOWED_SHELL");
@@ -521,53 +586,45 @@ __attribute__((constructor)) static void configure(void) {
 }
 
 const prop_info *__system_property_find(const char *name) {
+  init_hooks();
   int i = index_of(name);
   if (i >= 0)
     return (const prop_info *)&props[i];
-  const prop_info *(*real)(const char *) = dlsym(RTLD_NEXT, "__system_property_find");
-  if (!real)
-    die(120);
-  return real(name);
+  return real_property_find(name);
 }
 
 void __system_property_read_callback(const prop_info *pi,
                                      void (*cb)(void *, const char *, const char *, uint32_t),
                                      void *cookie) {
+  init_hooks();
   int i = fake_index(pi);
   if (i >= 0) {
     cb(cookie, props[i].name, props[i].value, 2);
     return;
   }
-  void (*real)(const prop_info *, void (*)(void *, const char *, const char *, uint32_t), void *) =
-      dlsym(RTLD_NEXT, "__system_property_read_callback");
-  if (!real)
-    die(120);
-  real(pi, cb, cookie);
+  real_property_read_callback(pi, cb, cookie);
 }
 
 int __system_property_get(const char *name, char *value) {
+  init_hooks();
   int i = index_of(name);
   if (i >= 0) {
     strcpy(value, props[i].value);
     return (int)strlen(value);
   }
-  int (*real)(const char *, char *) = dlsym(RTLD_NEXT, "__system_property_get");
-  if (!real)
-    die(120);
-  return real(name, value);
+  return real_property_get(name, value);
 }
 
 uint32_t __system_property_serial(const prop_info *pi) {
+  init_hooks();
   if (fake_index(pi) >= 0)
     return 2;
-  uint32_t (*real)(const prop_info *) = dlsym(RTLD_NEXT, "__system_property_serial");
-  if (!real)
-    die(120);
-  return real(pi);
+  return real_property_serial(pi);
 }
 
 bool __system_property_wait(const prop_info *pi, uint32_t old, uint32_t *next,
                             const struct timespec *timeout) {
+  init_hooks();
   if (fake_index(pi) >= 0) {
     struct timespec delay = timeout ? *timeout : (struct timespec){60, 0};
     nanosleep(&delay, NULL);
@@ -575,33 +632,25 @@ bool __system_property_wait(const prop_info *pi, uint32_t old, uint32_t *next,
       *next = 2;
     return false;
   }
-  bool (*real)(const prop_info *, uint32_t, uint32_t *, const struct timespec *) =
-      dlsym(RTLD_NEXT, "__system_property_wait");
-  if (!real)
-    die(120);
-  return real(pi, old, next, timeout);
+  return real_property_wait(pi, old, next, timeout);
 }
 
 int __system_property_set(const char *name, const char *value) {
+  init_hooks();
   if (own_process()) {
     errno = EPERM;
     return -1;
   }
-  int (*real)(const char *, const char *) = dlsym(RTLD_NEXT, "__system_property_set");
-  if (!real)
-    die(120);
-  return real(name, value);
+  return real_property_set(name, value);
 }
 
 int access(const char *path, int mode) {
+  init_hooks();
   if (own_process() && !strcmp(path, "/dev/usb-ffs/adb/ep0")) {
     errno = ENOENT;
     return -1;
   }
-  int (*real)(const char *, int) = dlsym(RTLD_NEXT, "access");
-  if (!real)
-    die(120);
-  return real(path, mode);
+  return real_access(path, mode);
 }
 
 static void send_control(const struct control_message *message) {
@@ -630,14 +679,8 @@ static void wake_watchdog(void) {
     die(127);
 }
 
-static int real_shutdown(int fd, int how) {
-  int (*real)(int, int) = dlsym(RTLD_NEXT, "shutdown");
-  if (!real)
-    die(120);
-  return real(fd, how);
-}
-
 int shutdown(int fd, int how) {
+  init_hooks();
   int result = real_shutdown(fd, how);
   int saved = errno;
   if (own_process() && (how == SHUT_RDWR || how == SHUT_RD)) {
@@ -912,15 +955,13 @@ static int accepted(int fd, const struct sockaddr *address, socklen_t length) {
 }
 
 int accept4(int fd, struct sockaddr *address, socklen_t *length, int flags) {
-  int (*real)(int, struct sockaddr *, socklen_t *, int) = dlsym(RTLD_NEXT, "accept4");
-  if (!real)
-    die(120);
+  init_hooks();
   if (!is_listener(fd))
-    return real(fd, address, length, flags);
+    return real_accept4(fd, address, length, flags);
   ready();
   struct sockaddr_in peer = {0};
   socklen_t peer_length = sizeof(peer);
-  int result = real(fd, (struct sockaddr *)&peer, &peer_length, flags | SOCK_CLOEXEC);
+  int result = real_accept4(fd, (struct sockaddr *)&peer, &peer_length, flags | SOCK_CLOEXEC);
   if (address && length && result >= 0) {
     socklen_t copy = *length < peer_length ? *length : peer_length;
     memcpy(address, &peer, copy);
@@ -930,15 +971,13 @@ int accept4(int fd, struct sockaddr *address, socklen_t *length, int flags) {
 }
 
 int accept(int fd, struct sockaddr *address, socklen_t *length) {
-  int (*real)(int, struct sockaddr *, socklen_t *) = dlsym(RTLD_NEXT, "accept");
-  if (!real)
-    die(120);
+  init_hooks();
   if (!is_listener(fd))
-    return real(fd, address, length);
+    return real_accept(fd, address, length);
   ready();
   struct sockaddr_in peer = {0};
   socklen_t peer_length = sizeof(peer);
-  int result = real(fd, (struct sockaddr *)&peer, &peer_length);
+  int result = real_accept(fd, (struct sockaddr *)&peer, &peer_length);
   if (result >= 0)
     require_cloexec(result);
   if (address && length && result >= 0) {
@@ -959,22 +998,19 @@ static void session_closed(int fd) {
 }
 
 int close(int fd) {
-  int (*real)(int) = dlsym(RTLD_NEXT, "close");
-  if (!real)
-    die(120);
+  init_hooks();
   session_closed(fd);
-  return real(fd);
+  return real_close(fd);
 }
 
 int android_fdsan_close_with_tag(int fd, uint64_t owner_tag) {
-  int (*real)(int, uint64_t) = dlsym(RTLD_NEXT, "android_fdsan_close_with_tag");
-  if (!real)
-    die(120);
+  init_hooks();
   session_closed(fd);
-  return real(fd, owner_tag);
+  return real_fdsan_close(fd, owner_tag);
 }
 
 int execle(const char *path, const char *arg, ...) {
+  init_hooks();
   char *arguments[128];
   size_t argc = 0;
   arguments[argc++] = (char *)arg;
@@ -993,24 +1029,16 @@ int execle(const char *path, const char *arg, ...) {
   char *const *environment = va_arg(values, char *const *);
   va_end(values);
 
-  int (*real_execve)(const char *, char *const[], char *const[]) = dlsym(RTLD_NEXT, "execve");
-  if (!real_execve) {
-    errno = ENOSYS;
-    return -1;
-  }
   if (!configured || getppid() != daemon_pid || !environment)
     return real_execve(path, arguments, (char *const *)environment);
-  pthread_mutex_lock(&session_lock);
-  bool valid = token_valid;
-  uint8_t token[TOKEN_BYTES];
-  memcpy(token, active_token, sizeof(token));
-  pthread_mutex_unlock(&session_lock);
-  if (!valid) {
-    secure_zero(token, sizeof(token));
+  // 子には fork 時点の確定したセッションだけが残る。
+  if (!token_valid) {
     errno = EACCES;
     return -1;
   }
 
+  uint8_t token[TOKEN_BYTES];
+  memcpy(token, active_token, sizeof(token));
   int broker[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, broker)) {
     secure_zero(token, sizeof(token));
@@ -1019,8 +1047,8 @@ int execle(const char *path, const char *arg, ...) {
   int broker_flags = fcntl(broker[0], F_GETFD);
   if (broker_flags < 0 || fcntl(broker[0], F_SETFD, broker_flags & ~FD_CLOEXEC) ||
       (fcntl(broker[0], F_GETFD) & FD_CLOEXEC)) {
-    close(broker[0]);
-    close(broker[1]);
+    real_close(broker[0]);
+    real_close(broker[1]);
     secure_zero(token, sizeof(token));
     errno = EACCES;
     return -1;
@@ -1028,7 +1056,7 @@ int execle(const char *path, const char *arg, ...) {
   struct control_message broker_message = {.type = CONTROL_BROKER};
   memcpy(broker_message.token, token, sizeof(token));
   send_broker(&broker_message, broker[1]);
-  close(broker[1]);
+  real_close(broker[1]);
 
   char session[sizeof("TAILADB_SESSION=") + TOKEN_BYTES * 2];
   strcpy(session, "TAILADB_SESSION=");
@@ -1040,8 +1068,18 @@ int execle(const char *path, const char *arg, ...) {
   }
   session[sizeof(session) - 1] = 0;
   secure_zero(token, sizeof(token));
+  // fork 後は printf 系の内部ロックも避ける。
+  static const char prefix[] = "TAILADB_BROKER_FD=";
   char broker_environment[48];
-  snprintf(broker_environment, sizeof(broker_environment), "TAILADB_BROKER_FD=%d", broker[0]);
+  char *entry = broker_environment + sizeof(broker_environment);
+  *--entry = '\0';
+  unsigned fd = (unsigned)broker[0];
+  do {
+    *--entry = (char)('0' + fd % 10);
+    fd /= 10;
+  } while (fd);
+  entry -= sizeof(prefix) - 1;
+  memcpy(entry, prefix, sizeof(prefix) - 1);
 
   char *updated[259];
   size_t count = 0, input = 0;
@@ -1050,15 +1088,17 @@ int execle(const char *path, const char *arg, ...) {
       updated[count++] = environment[input];
   if (environment[input]) {
     secure_zero(session, sizeof(session));
-    close(broker[0]);
+    real_close(broker[0]);
     errno = E2BIG;
     return -1;
   }
   updated[count++] = session;
-  updated[count++] = broker_environment;
+  updated[count++] = entry;
   updated[count++] = shell_path;
   updated[count] = NULL;
   int result = real_execve(path, arguments, updated);
-  close(broker[0]);
+  int saved = errno;
+  real_close(broker[0]);
+  errno = saved;
   return result;
 }
