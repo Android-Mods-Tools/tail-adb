@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Run only in a disposable Linux host environment as root. This exercises the
-// actual supervisor status/start code, without launching an Android daemon.
+// 使い捨ての Linux 環境でのみ root で実行する。Android デーモンは起動しない。
 #define main supervisor_main
 #include "../native/supervisor.c"
 #undef main
@@ -34,28 +33,59 @@ static void read_status(char *out, size_t size) {
   close(channel[0]);
 }
 
-static void start_fails(int expected) {
+static void start_fails(bool daemonize, int expected, const char *message) {
+  int output[2];
+  assert(!pipe(output));
+  fflush(stdout);
   pid_t child = fork();
   assert(child >= 0);
   if (!child) {
-    int null = open("/dev/null", O_WRONLY);
-    assert(null >= 0);
-    assert(dup2(null, STDOUT_FILENO) >= 0 && dup2(null, STDERR_FILENO) >= 0);
-    close(null);
-    char *args[] = {"tailadb-test",
-                    "/unused/policy",
-                    "/unused/su",
-                    (char *)test_directory,
-                    "5555",
-                    "0",
-                    "",
-                    "",
-                    NULL};
-    _exit(supervisor_main(8, args));
+    close(output[0]);
+    assert(dup2(output[1], STDOUT_FILENO) >= 0);
+    close(output[1]);
+    char *args[] = {"tailadb-test", "--start", "/unused/policy", "/unused/su",
+                    (char *)test_directory, "5555", "0", "", "", NULL};
+    if (!daemonize)
+      args[1] = args[0];
+    _exit(daemonize ? supervisor_main(9, args) : supervisor_main(8, args + 1));
   }
+  close(output[1]);
   int status;
   assert(waitpid(child, &status, 0) == child);
   assert(WIFEXITED(status) && WEXITSTATUS(status) == expected);
+  char text[256] = {0};
+  ssize_t count = read(output[0], text, sizeof(text) - 1);
+  assert(count > 0 && !strcmp(text, message));
+  close(output[0]);
+}
+
+static void test_recovered_state(void) {
+  // 別プロセスで記録し、以後の照会テストにファイル名やキャッシュを残さない。
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    daemon_child = true;
+    snprintf(status_path, sizeof(status_path), "%s/status", test_directory);
+    snprintf(peer_path, sizeof(peer_path), "%s/peer", test_directory);
+    const char *states[] = {"LISTENING", "WAITING_TAILSCALE"};
+    const char *details[] = {"100.64.0.10:5555\ttun0\t0\t42\t5556", "0"};
+    for (int i = 0; i < 2; i++) {
+      struct backend backend = {.listener = -1, .control = -1};
+      struct tailadb_recovery recovery = {0};
+      char actual[256], expected[256];
+      assert(record_state(states[i], details[i]));
+      assert(recover_child(&backend, &recovery));
+      assert(read_control_record(test_directory, "status", actual, sizeof(actual)));
+      assert(!strcmp(actual, "TAILADB\tRETRYING\t\n"));
+      assert(record_state(states[i], details[i]));
+      assert(read_control_record(test_directory, "status", actual, sizeof(actual)));
+      snprintf(expected, sizeof(expected), "TAILADB\t%s\t%s\n", states[i], details[i]);
+      assert(!strcmp(actual, expected));
+    }
+    _exit(0);
+  }
+  int status;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
 }
 
 static void probe_is_isolated(void) {
@@ -77,7 +107,7 @@ static void probe_is_isolated(void) {
 int main(void) {
   assert(getuid() == 0);
   probe_is_isolated();
-  // An existing directory could belong to a real backend. Never modify it.
+  // 実際のバックエンドが使っている可能性があるため既存ディレクトリには触れない。
   assert(access(test_directory, F_OK) && errno == ENOENT);
   assert(access("/system/bin/sha256sum", F_OK) && errno == ENOENT);
   bool made_data = !mkdir("/data", 0755);
@@ -87,8 +117,16 @@ int main(void) {
   umask(077);
   char output[2048];
 
-  // The real startup path must persist compatibility failure after owning lock.
-  start_fails(1);
+  // ロックファイル作成前の失敗も子から親の標準出力へ伝える。
+  char lockpath[PATH_MAX];
+  snprintf(lockpath, sizeof(lockpath), "%s/lock", test_directory);
+  assert(!mkdir(lockpath, 0700));
+  start_fails(true, 3, "TAILADB\tERROR_STORAGE\t\n");
+  assert(!rmdir(lockpath));
+  test_recovered_state();
+
+  // ロック取得後の互換性エラーは終了後も状態ファイルに残す。
+  start_fails(false, 1, "TAILADB\tSTARTING\t\nTAILADB\tERROR_COMPAT\tREAD_FAILED\n");
   read_status(output, sizeof(output));
   assert(!strcmp(output, "TAILADB\tERROR_COMPAT\tREAD_FAILED\n"));
 
@@ -103,7 +141,7 @@ int main(void) {
   assert(owner >= 0);
   if (!owner) {
     close(ready[0]);
-    signal(SIGTERM, SIG_IGN); // Simulate the legacy backend stuck in Binder inspection.
+    signal(SIGTERM, SIG_IGN); // 古いバックエンドが応答しない状況を再現する。
     char path[PATH_MAX], pid[32];
     snprintf(path, sizeof(path), "%s/lock", test_directory);
     int lock = open(path, O_CREAT | O_RDWR, 0600);
@@ -124,25 +162,26 @@ int main(void) {
   assert(strstr(output, "TAILADB\tLISTENING\t"));
   assert(strstr(output, "TAILADB\tPEER\t"));
 
-  // A live backend waiting for its VPN must not replay an earlier peer either.
+  // VPN 待機中は以前の接続元を再表示しない。
   record("status", "TAILADB\tWAITING_TAILSCALE\t0\n");
   read_status(output, sizeof(output));
   assert(!strcmp(output, "TAILADB\tWAITING_TAILSCALE\t0\n"));
   record("status", "TAILADB\tLISTENING\t100.64.0.10:5555\n");
 
-  // A competing start must not overwrite the running backend's state or peer.
-  start_fails(3);
+  // 二重起動で稼働中の状態や接続元を上書きしない。
+  start_fails(false, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
+  start_fails(true, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
   read_status(output, sizeof(output));
   assert(strstr(output, "TAILADB\tLISTENING\t"));
   assert(strstr(output, "TAILADB\tPEER\t"));
 
-  // A live but unrelated/reused PID does not own the held lock descriptor.
+  // 再利用された PID はロックの所有者ではない。
   char pid[32];
   snprintf(pid, sizeof(pid), "%ld\n", (long)getpid());
   record("pid", pid);
   read_status(output, sizeof(output));
   assert(!strcmp(output, "TAILADB\tSTOPPED\t\n"));
-  assert(stop_backend(test_directory) == 1); // Do not signal an unrelated/reused PID.
+  assert(stop_backend(test_directory) == 1); // 別のプロセスにシグナルを送らない。
   snprintf(pid, sizeof(pid), "%ld\n", (long)owner);
   record("pid", pid);
   assert(!stop_backend(test_directory));

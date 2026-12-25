@@ -120,30 +120,88 @@ static void stop_signal(int signal) {
   stopped = 1;
 }
 
-static void event(const char *state, const char *detail) {
-  if (!strncmp(state, "ERROR_", 6))
-    terminal_error = true;
-  printf("TAILADB\t%s\t%s\n", state, detail ? detail : "");
-  fflush(stdout);
-  if (!*status_path)
-    return;
-  const char *target = status_path;
-  if (!strcmp(state, "PEER") || !strcmp(state, "PEER_CLOSED"))
-    target = peer_path;
+static bool daemon_child;
+
+static bool write_record(const char *target, const char *state, const char *detail) {
   char temporary[PATH_MAX];
   if (snprintf(temporary, sizeof(temporary), "%s.tmp", target) >= (int)sizeof(temporary))
-    return;
+    return false;
   int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
   if (fd < 0)
-    return;
-  dprintf(fd, "TAILADB\t%s\t%s\n", state, detail ? detail : "");
-  bool failed = fsync(fd) != 0;
+    return false;
+  bool failed = dprintf(fd, "TAILADB\t%s\t%s\n", state, detail) < 0 || fsync(fd) != 0;
   if (close(fd))
     failed = true;
   if (!failed && rename(temporary, target))
     failed = true;
   if (failed)
     unlink(temporary);
+  return !failed;
+}
+
+static bool record_state(const char *state, const char *detail) {
+  static char last_state[41], last_detail[768];
+  if (!strncmp(state, "ERROR_", 6))
+    terminal_error = true;
+  // 接続元の記録は待受状態とは別のファイルで管理する。
+  bool peer = !strcmp(state, "PEER") || !strcmp(state, "PEER_CLOSED");
+  if (*status_path && !peer && !strcmp(last_state, state) && !strcmp(last_detail, detail))
+    return true;
+  if (!daemon_child) {
+    printf("TAILADB\t%s\t%s\n", state, detail);
+    fflush(stdout);
+  }
+  if (!*status_path)
+    return true;
+  if (peer)
+    return write_record(peer_path, state, detail);
+  // 書き込みに失敗した状態は次回も再試行する。
+  if (!write_record(status_path, state, detail))
+    return false;
+  snprintf(last_state, sizeof(last_state), "%s", state);
+  snprintf(last_detail, sizeof(last_detail), "%s", detail);
+  return true;
+}
+
+struct startup_result {
+  int code;
+  char state[41];
+};
+
+// 子の初期化中は親だけが標準出力へ結果を返す。
+static int report_startup(int channel, const char *state, int code) {
+  if (!record_state(state, "") && !code) {
+    state = "ERROR_STORAGE";
+    code = 3;
+    record_state(state, "");
+  }
+  if (channel >= 0) {
+    struct startup_result result = {.code = code};
+    snprintf(result.state, sizeof(result.state), "%s", state);
+    ssize_t sent;
+    do {
+      sent = write(channel, &result, sizeof(result));
+    } while (sent < 0 && errno == EINTR);
+    close(channel);
+    if (sent != sizeof(result))
+      return 1;
+  }
+  return code;
+}
+
+static int await_startup(int channel) {
+  struct startup_result result;
+  ssize_t received;
+  do {
+    received = read(channel, &result, sizeof(result));
+  } while (received < 0 && errno == EINTR);
+  close(channel);
+  if (received != sizeof(result)) {
+    record_state("ERROR_PIPE", "");
+    return 1;
+  }
+  record_state(result.state, "");
+  return result.code;
 }
 
 static bool safe_iface(const char *name) {
@@ -215,20 +273,8 @@ static enum vpn_result vpn_info(struct vpn *out, unsigned user_id, struct vpn_sc
     free(text);
     return VPN_INSPECTION_ERROR;
   }
-  // One authoritative package query covers all Android profiles. Keep the old
-  // per-user lookup as a compatibility fallback when enumeration is incomplete.
   struct tailadb_package_uids package_uids = {0};
-  char *package_args[] = {"/system/bin/cmd", "package", "list", "packages", "-U", "--user",
-                          "all", "com.tailscale.ipn", NULL};
-  int64_t remaining = deadline - tailadb_now_ms();
-  char *packages = remaining > 0
-                       ? tailadb_capture(package_args, 65536,
-                                          remaining < 3000 ? (int)remaining : 3000, &stopped)
-                       : NULL;
-  if (packages) {
-    tailadb_parse_package_uids(packages, &package_uids);
-    free(packages);
-  }
+  bool queried_packages = false;
   char *line = NULL;
   size_t cap = 0;
   int matches = 0;
@@ -252,9 +298,7 @@ static enum vpn_result vpn_info(struct vpn *out, unsigned user_id, struct vpn_sc
     if (sscanf(iface, "InterfaceName: %15s", v.iface) != 1 ||
         sscanf(handle, "handle{%llu}", &h) != 1 || sscanf(owner, "OwnerUid: %u", &v.uid) != 1)
       continue;
-    if (!tailadb_has_package_uid(&package_uids, v.uid) && !package_uid(v.uid, deadline))
-      continue;
-    // Only a Tailscale CGNAT /32 address in the LinkAddresses list is accepted.
+    // 接続先の候補は Tailscale の CGNAT 範囲の /32 に限定する。
     const char *p = ips + strlen("LinkAddresses: [ ");
     bool found = false;
     while (*p && *p != ']') {
@@ -276,6 +320,24 @@ static enum vpn_result vpn_info(struct vpn *out, unsigned user_id, struct vpn_sc
     }
     if (!found || !safe_iface(v.iface) || !(v.index = if_nametoindex(v.iface)))
       continue;
+    // 有効な候補が見つかった時点で全ユーザーを一度だけ照会する。
+    if (!queried_packages) {
+      queried_packages = true;
+      char *package_args[] = {"/system/bin/cmd", "package", "list", "packages", "-U", "--user",
+                              "all", "com.tailscale.ipn", NULL};
+      int64_t remaining = deadline - tailadb_now_ms();
+      char *packages = remaining > 0
+                           ? tailadb_capture(package_args, 65536,
+                                             remaining < 3000 ? (int)remaining : 3000, &stopped)
+                           : NULL;
+      if (packages) {
+        tailadb_parse_package_uids(packages, &package_uids);
+        free(packages);
+      }
+    }
+    // 一括照会の結果が不完全な端末ではユーザーごとに再確認する。
+    if (!tailadb_has_package_uid(&package_uids, v.uid) && !package_uid(v.uid, deadline))
+      continue;
     v.handle = h;
     bool duplicate = false;
     for (size_t i = 0; i < scan->count; i++)
@@ -290,8 +352,7 @@ static enum vpn_result vpn_info(struct vpn *out, unsigned user_id, struct vpn_sc
       return VPN_INSPECTION_ERROR;
     }
     scan->candidates[scan->count++] = v;
-    // dumpsys includes VPNs from every running Android user/profile. Only the
-    // user selected in Tail ADB may supply the listener network.
+    // 全ユーザーの VPN のうち、選択中のユーザーのものだけを待受に使う。
     if (v.uid / 100000 != user_id)
       continue;
     candidate = v;
@@ -343,7 +404,8 @@ static int copy_daemon(const char *destination) {
   if (in < 0)
     return -1;
   struct stat st;
-  if (fstat(in, &st) || !S_ISREG(st.st_mode) || st.st_size < 100000 || st.st_size > 20000000) {
+  if (fstat(in, &st) || !S_ISREG(st.st_mode) || st.st_size < TAILADB_ADBD_MIN_BYTES ||
+      st.st_size > TAILADB_ADBD_MAX_BYTES) {
     close(in);
     errno = EINVAL;
     return -1;
@@ -532,7 +594,7 @@ static void close_unrelated(int keep1, int keep2) {
 static bool prepare_adbd_probe(void) {
   pid_t parent = getppid();
   close_unrelated(-1, -1);
-  // A version probe never gets a transport, inherited connections, or privileged execution.
+  // バージョン確認には通信手段も既存の接続も特権も渡さない。
 #if defined(__aarch64__)
   const uint32_t native_arch = AUDIT_ARCH_AARCH64;
 #elif defined(__x86_64__)
@@ -581,6 +643,10 @@ static bool probe_daemon_version(struct daemon_check *check) {
 // 動的プロファイルは自身のラベルとハッシュを参照するため、呼び出し元の領域に構築する。
 static void check_daemon(struct daemon_check *check) {
   *check = (struct daemon_check){.result = "READ_FAILED"};
+  struct stat st;
+  if (lstat(ADBD_PATH, &st) || !S_ISREG(st.st_mode) || st.st_size < TAILADB_ADBD_MIN_BYTES ||
+      st.st_size > TAILADB_ADBD_MAX_BYTES)
+    return;
   bool daemon_read = daemon_hash(ADBD_PATH, check->adbd);
   bool auth_read = daemon_hash(ADBD_AUTH_PATH, check->auth);
   if (!daemon_read || !auth_read)
@@ -779,9 +845,7 @@ static void run_privileged(int client, int streams[3], struct request *request) 
     for (int i = 0; i < 3; i++)
       if (dup2(streams[i], i) < 0)
         _exit(126);
-    // App data isolation can remain in the app-launched broker's mount namespace.
-    // Only an already-authorized root command gets a private view of init's mounts;
-    // keep the broker, the unprivileged daemon, and all other processes unchanged.
+    // 許可済みの root コマンドだけに独立したマウント環境を用意し、他のプロセスは変更しない。
     if (enter_clean_mount_namespace()) {
       dprintf(STDERR_FILENO, "su: system mount namespace unavailable\n");
       _exit(126);
@@ -994,18 +1058,18 @@ static bool backend_owns_lock(const char *directory) {
 
 static int status_backend(const char *directory) {
   if (!safe_control_directory(directory)) {
-    event("STOPPED", "");
+    record_state("STOPPED", "");
     return 0;
   }
   char buffer[1024];
   if (!read_control_record(directory, "status", buffer, sizeof(buffer))) {
-    event("STOPPED", "");
+    record_state("STOPPED", "");
     return 0;
   }
   enum tailadb_status_record kind = tailadb_status_record(buffer);
   if (kind == TAILADB_STATUS_INVALID ||
       (kind == TAILADB_STATUS_ACTIVE && !backend_owns_lock(directory))) {
-    event("STOPPED", "");
+    record_state("STOPPED", "");
     return 0;
   }
   bool listening = !strncmp(buffer, "TAILADB\tLISTENING\t", 18);
@@ -1049,7 +1113,7 @@ static bool process_has_file(pid_t pid, const char *path) {
 
 static int stop_backend(const char *directory) {
   if (!safe_control_directory(directory)) {
-    event("STOPPED", "");
+    record_state("STOPPED", "");
     return 0;
   }
   char path[PATH_MAX];
@@ -1059,14 +1123,14 @@ static int stop_backend(const char *directory) {
   if (fd < 0 || read(fd, text, sizeof(text) - 1) <= 0) {
     if (fd >= 0)
       close(fd);
-    event("STOPPED", "");
+    record_state("STOPPED", "");
     return 0;
   }
   close(fd);
   char *end = NULL;
   long pid = strtol(text, &end, 10);
   if (!end || (*end && *end != '\n') || pid <= 1 || pid > INT_MAX) {
-    event("ERROR_CONTROL", "");
+    record_state("ERROR_CONTROL", "");
     return 1;
   }
   char proc[64];
@@ -1084,29 +1148,28 @@ static int stop_backend(const char *directory) {
       syscall(__NR_pidfd_send_signal, pidfd, SIGTERM, NULL, 0)) {
     if (pidfd >= 0)
       close(pidfd);
-    event(errno == ESRCH ? "STOPPED" : "ERROR_CONTROL", "");
+    record_state(errno == ESRCH ? "STOPPED" : "ERROR_CONTROL", "");
     return errno == ESRCH ? 0 : 1;
   }
   for (int i = 0; i < 30; i++) {
     struct pollfd exited = {.fd = pidfd, .events = POLLIN};
     if (poll(&exited, 1, 100) > 0) {
       close(pidfd);
-      event("STOPPED", "");
+      record_state("STOPPED", "");
       return 0;
     }
   }
-  // A legacy supervisor may be stuck in unbounded Binder inspection. Signal only the pinned
-  // process that owned our private lock; a recycled PID can never become the SIGKILL target.
+  // 古い監視プロセスが応答しない場合も、ロックを保持していたプロセスだけを対象にする。
   if (!syscall(__NR_pidfd_send_signal, pidfd, SIGKILL, NULL, 0)) {
     struct pollfd exited = {.fd = pidfd, .events = POLLIN};
     if (poll(&exited, 1, 1000) > 0) {
       close(pidfd);
-      event("STOPPED", "");
+      record_state("STOPPED", "");
       return 0;
     }
   }
   close(pidfd);
-  event("ERROR_CONTROL", "");
+  record_state("ERROR_CONTROL", "");
   return 1;
 }
 
@@ -1125,7 +1188,7 @@ static void clear_backend_peer(struct backend *backend) {
   backend->active = false;
   backend->peer = 0;
   secure_zero(backend->token, sizeof(backend->token));
-  event("PEER_CLOSED", "");
+  record_state("PEER_CLOSED", "");
 }
 
 static void maybe_probe_backend(struct backend *backend, int64_t now, bool active_tcp_probe) {
@@ -1137,7 +1200,7 @@ static void maybe_probe_backend(struct backend *backend, int64_t now, bool activ
   do {
     sent = send(backend->control, &message, sizeof(message), MSG_DONTWAIT | MSG_NOSIGNAL);
   } while (sent < 0 && errno == EINTR);
-  if (sent == sizeof(message) || (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
+  if (sent == sizeof(message)) {
     backend->probe_sent_at = now;
     backend->probe_deadline = now + 5000;
   }
@@ -1158,15 +1221,14 @@ static void drop_backend(struct backend *backend) {
 static bool recover_child(struct backend *backend, struct tailadb_recovery *recovery) {
   drop_backend(backend);
   if (!tailadb_child_failed(recovery, tailadb_now_ms())) {
-    event("ERROR_CRASH_LOOP", "");
+    record_state("ERROR_CRASH_LOOP", "");
     return false;
   }
-  event("RETRYING", "");
+  record_state("RETRYING", "");
   return true;
 }
 
-// Read-only companion channel, bound to the same verified VPN as ADB. No remote command or
-// authorization mutation is accepted. Only existing shell-authorized Tailscale hosts receive data.
+// 同じ VPN の shell 許可済みホストにだけ状態を返す。遠隔操作や権限変更は受け付けない。
 static void health_reply(int listener, struct backend *backend,
                          const struct authorization *allowed) {
   for (int i = 0; i < 4; i++) {
@@ -1196,7 +1258,7 @@ int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   umask(077);
   if (getuid() != 0) {
-    event("ERROR_ROOT", "");
+    record_state("ERROR_ROOT", "");
     return 1;
   }
   if (argc == 3 && !strcmp(argv[1], "--status"))
@@ -1207,7 +1269,7 @@ int main(int argc, char **argv) {
     char *end = NULL;
     long user = strtol(argv[2], &end, 10);
     if (!*argv[2] || *end || user < 0 || user > 21474) {
-      event("ERROR_ARGUMENT", "");
+      record_state("ERROR_ARGUMENT", "");
       return 2;
     }
     if (!strcmp(argv[1], "--diagnose"))
@@ -1223,14 +1285,14 @@ int main(int argc, char **argv) {
     char detail[160];
     snprintf(detail, sizeof(detail), "%s\t%ld\t%u\t%s\t%s", state, user, current.uid, current.iface,
              current.ip);
-    event("NETWORK_CHECK", detail);
+    record_state("NETWORK_CHECK", detail);
     return 0;
   }
   bool force_compat = argc > 1 && !strcmp(argv[1], "--start-force-compat");
   bool daemonize = force_compat || (argc > 1 && !strcmp(argv[1], "--start"));
   int argument = daemonize ? 2 : 1;
   if (argc != argument + 7 && argc != argument + 8) {
-    event("ERROR_ARGUMENT", "");
+    record_state("ERROR_ARGUMENT", "");
     return 2;
   }
   const char *shim = argv[argument], *su_source = argv[argument + 1],
@@ -1247,111 +1309,125 @@ int main(int argc, char **argv) {
       strcmp(directory, "/data/local/tmp/net.ryuya_dev.tailadb") || strlen(shim) > 500 ||
       strlen(su_source) > 500 || !parse_authorization(argv[argument + 5], &shell_authorization) ||
       !parse_authorization(argv[argument + 6], &root_authorization)) {
-    event("ERROR_ARGUMENT", "");
+    record_state("ERROR_ARGUMENT", "");
     return 2;
   }
   for (size_t i = 0; i < root_authorization.count; i++) {
     if (!host_allowed(&shell_authorization, root_authorization.addresses[i].s_addr)) {
-      event("ERROR_ARGUMENT", "");
+      record_state("ERROR_ARGUMENT", "");
       return 2;
     }
   }
+  int startup = -1, null_fd = -1;
   if (daemonize) {
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC)) {
+      record_state("ERROR_PIPE", "");
+      return 1;
+    }
     pid_t daemon = fork();
     if (daemon < 0) {
-      event("ERROR_FORK", "");
+      close(channel[0]);
+      close(channel[1]);
+      record_state("ERROR_FORK", "");
       return 1;
     }
     if (daemon > 0) {
-      event("STARTING", "");
-      return 0;
+      close(channel[1]);
+      return await_startup(channel[0]);
     }
-    if (setsid() < 0)
-      return 1;
-    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (null < 0 || dup2(null, STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0 ||
-        dup2(null, STDERR_FILENO) < 0)
-      return 1;
-    if (null > STDERR_FILENO)
-      close(null);
+    daemon_child = true;
+    close(channel[0]);
+    startup = channel[1];
+    if (setsid() < 0 || (null_fd = open("/dev/null", O_RDWR | O_CLOEXEC)) < 0)
+      return report_startup(startup, "ERROR_PROCESS", 1);
   }
-  if (mkdir(directory, 0711) && errno != EEXIST) {
-    event("ERROR_STORAGE", "");
-    return 3;
-  }
+  if (mkdir(directory, 0711) && errno != EEXIST)
+    return report_startup(startup, "ERROR_STORAGE", 3);
   struct stat st;
   if (lstat(directory, &st) || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 066) ||
-      chmod(directory, 0711)) {
-    event("ERROR_STORAGE", "");
-    return 3;
-  }
+      chmod(directory, 0711))
+    return report_startup(startup, "ERROR_STORAGE", 3);
   char lockpath[400];
   snprintf(lockpath, sizeof(lockpath), "%s/lock", directory);
   int lock = open(lockpath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
-    event("ERROR_ALREADY_RUNNING", "");
-    return 3;
+  if (lock < 0)
+    return report_startup(startup, "ERROR_STORAGE", 3);
+  if (flock(lock, LOCK_EX | LOCK_NB)) {
+    const char *failure = errno == EWOULDBLOCK ? "ERROR_ALREADY_RUNNING" : "ERROR_STORAGE";
+    close(lock);
+    return report_startup(startup, failure, 3);
   }
-  // Only the lock owner may replace status/peer. Compatibility errors must be
-  // persisted too, otherwise the UI can resurrect a previous WAITING state.
+  // ロック取得後にだけ状態と接続元を更新し、互換性エラーも保存する。
   snprintf(status_path, sizeof(status_path), "%s/status", directory);
   snprintf(peer_path, sizeof(peer_path), "%s/peer", directory);
   unlink(peer_path);
-  char pidpath[400];
+  int exit_code = 0, route = -1, keys = -1;
+  char pidpath[400], binary[400], su_wrapper[400], policy_copy[400];
   snprintf(pidpath, sizeof(pidpath), "%s/pid", directory);
+  snprintf(binary, sizeof(binary), "%s/adbd", directory);
+  snprintf(su_wrapper, sizeof(su_wrapper), "%s/su", directory);
+  snprintf(policy_copy, sizeof(policy_copy), "%s/policy.so", directory);
+  signal(SIGTERM, stop_signal);
+  signal(SIGINT, stop_signal);
+  signal(SIGPIPE, SIG_IGN);
   int pidfile = open(pidpath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (pidfile < 0 || dprintf(pidfile, "%ld\n", (long)getpid()) < 0 || fsync(pidfile) ||
-      close(pidfile)) {
-    if (pidfile >= 0)
-      close(pidfile);
-    event("ERROR_STORAGE", "");
-    return 3;
+  bool pid_failed = pidfile < 0;
+  if (!pid_failed) {
+    pid_failed = dprintf(pidfile, "%ld\n", (long)getpid()) < 0 || fsync(pidfile);
+    if (close(pidfile))
+      pid_failed = true;
   }
-  event("STARTING", "");
+  exit_code = pid_failed ? report_startup(startup, "ERROR_STORAGE", 3)
+                         : report_startup(startup, "STARTING", 0);
+  if (exit_code)
+    goto cleanup;
+  if (daemonize) {
+    if (dup2(null_fd, STDIN_FILENO) < 0 || dup2(null_fd, STDOUT_FILENO) < 0 ||
+        dup2(null_fd, STDERR_FILENO) < 0) {
+      record_state("ERROR_PROCESS", "");
+      exit_code = 1;
+      goto cleanup;
+    }
+    if (null_fd > STDERR_FILENO)
+      close(null_fd);
+  }
   struct daemon_check compatibility;
   check_daemon(&compatibility);
   const struct tailadb_daemon_profile *daemon_profile =
       tailadb_start_profile(&compatibility, force_compat);
   if (!daemon_profile) {
-    event("ERROR_COMPAT", compatibility.result);
-    return 1;
+    record_state("ERROR_COMPAT", compatibility.result);
+    exit_code = 1;
+    goto cleanup;
   }
-  char binary[400];
-  snprintf(binary, sizeof(binary), "%s/adbd", directory);
-  char su_wrapper[400];
-  snprintf(su_wrapper, sizeof(su_wrapper), "%s/su", directory);
-  char policy_copy[400];
-  snprintf(policy_copy, sizeof(policy_copy), "%s/policy.so", directory);
-  // Package replacement removes the old nativeLibraryDir. Keep the active backend's policy
-  // alongside its private daemon so the next network recovery does not load a deleted APK path.
+  // APK 更新後も復旧できるように、専用ディレクトリへ実行ファイルとポリシーを複製する。
   if (copy_daemon(binary) || copy_helper(su_source, su_wrapper) || copy_helper(shim, policy_copy)) {
-    event("ERROR_DAEMON", "");
-    return 4;
+    record_state("ERROR_DAEMON", "");
+    exit_code = 4;
+    goto cleanup;
   }
-  signal(SIGTERM, stop_signal);
-  signal(SIGINT, stop_signal);
-  signal(SIGPIPE, SIG_IGN);
-  int route = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  route = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
   struct sockaddr_nl nl = {.nl_family = AF_NETLINK,
                            .nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV4_ROUTE};
   if (route < 0 || bind(route, (struct sockaddr *)&nl, sizeof(nl))) {
-    event("ERROR_NETLINK", "");
-    return 5;
+    record_state("ERROR_NETLINK", "");
+    exit_code = 5;
+    goto cleanup;
   }
-  int keys = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+  keys = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
   if (keys < 0 || inotify_add_watch(keys, "/data/misc/adb",
                                     IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_TO |
                                         IN_MOVED_FROM | IN_DELETE_SELF | IN_MOVE_SELF) < 0) {
-    event("ERROR_KEYS", "");
-    return 6;
+    record_state("ERROR_KEYS", "");
+    exit_code = 6;
+    goto cleanup;
   }
   struct backend backend = {.listener = -1, .control = -1};
   int health = -1;
   int health_port = port == 65535 ? 65534 : (int)port + 1;
   struct vpn health_vpn = {0};
   struct tailadb_recovery recovery = {0};
-  char last_state[32] = "";
-  char last_detail[768] = "";
   while (!stopped) {
     tailadb_child_stable(&recovery, tailadb_now_ms());
     if (backend.child && waitpid(backend.child, NULL, WNOHANG) == backend.child) {
@@ -1396,29 +1472,23 @@ int main(int argc, char **argv) {
                             : vpn_state == VPN_AMBIGUOUS        ? "WAITING_MULTIPLE_TAILSCALE"
                             : vpn_state == VPN_INSPECTION_ERROR ? "WAITING_NETWORK_INSPECTION"
                                                                 : "WAITING_TAILSCALE";
-        if (strcmp(last_state, state) || strcmp(last_detail, detail)) {
-          event(state, detail);
-          strcpy(last_state, state);
-          strcpy(last_detail, detail);
-        }
+        record_state(state, detail);
       } else if (!backend.child) {
         backend.listener = secure_listener(&next, port);
         if (backend.listener < 0) {
           if (tailadb_transient_bind_error(errno)) {
-            event("WAITING_NETWORK_RECOVERY", "");
-            strcpy(last_state, "WAITING_NETWORK_RECOVERY");
-            last_detail[0] = 0;
+            record_state("WAITING_NETWORK_RECOVERY", "");
             tailadb_bind_retry(&recovery, tailadb_now_ms());
             continue;
           }
-          event("ERROR_BIND", "");
+          record_state("ERROR_BIND", "");
           break;
         }
         int control_pair[2];
         if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, control_pair)) {
           close(backend.listener);
           backend.listener = -1;
-          event("ERROR_PIPE", "");
+          record_state("ERROR_PIPE", "");
           break;
         }
         backend.child = fork();
@@ -1481,7 +1551,7 @@ int main(int argc, char **argv) {
           close(control_pair[0]);
           close(backend.listener);
           backend.listener = -1;
-          event("ERROR_FORK", "");
+          record_state("ERROR_FORK", "");
           break;
         }
         backend.control = control_pair[0];
@@ -1522,7 +1592,7 @@ int main(int argc, char **argv) {
             snprintf(detail, sizeof(detail), "child_exit_%d", WEXITSTATUS(child_status));
           else if (waited > 0 && WIFSIGNALED(child_status))
             snprintf(detail, sizeof(detail), "child_signal_%d", WTERMSIG(child_status));
-          event("ERROR_ISOLATION", detail);
+          record_state("ERROR_ISOLATION", detail);
           break;
         }
         backend.vpn = next;
@@ -1536,31 +1606,27 @@ int main(int argc, char **argv) {
         char info[160];
         snprintf(info, sizeof(info), "%s:%ld\t%s\t%u\t%llu\t%d", next.ip, port, next.iface,
                  next.uid / 100000, (unsigned long long)next.handle, health >= 0 ? health_port : 0);
-        if (strcmp(last_state, "LISTENING") || strcmp(last_detail, info)) {
-          event("LISTENING", info);
-          strcpy(last_state, "LISTENING");
-          strcpy(last_detail, info);
-        }
+        record_state("LISTENING", info);
       }
     }
     struct pollfd fds[4] = {{.fd = route, .events = POLLIN},
                             {.fd = keys, .events = POLLIN},
                             {.fd = backend.control, .events = POLLIN | POLLHUP},
                             {.fd = health, .events = POLLIN}};
-    // Absolute deadlines prevent peer/control traffic from starving VPN inspection.
+    // 制御通信が続いても VPN の検査が遅れないよう、絶対時刻を基準にする。
     int64_t now = tailadb_now_ms();
     int timeout = tailadb_poll_timeout(&recovery, now);
     if (backend.probe_deadline && backend.probe_deadline - now < timeout)
       timeout = backend.probe_deadline <= now ? 0 : (int)(backend.probe_deadline - now);
     int result = poll(fds, 4, timeout);
     if (result < 0 && errno != EINTR) {
-      event("ERROR_POLL", "");
+      record_state("ERROR_POLL", "");
       break;
     }
     if (result < 0)
       continue;
     if (fds[0].revents & (POLLHUP | POLLNVAL)) {
-      event("ERROR_NETLINK", "");
+      record_state("ERROR_NETLINK", "");
       break;
     }
     if (fds[0].revents & (POLLIN | POLLERR)) {
@@ -1598,15 +1664,15 @@ int main(int argc, char **argv) {
           p += sizeof(*e) + e->len;
         }
       if (watch_lost) {
-        event("ERROR_KEYS", "");
+        record_state("ERROR_KEYS", "");
         break;
       }
       if (changed) {
         drop_backend(&backend);
         recovery.inspect_at = recovery.retry_at = 0;
         recovery.child_started = 0;
-        event("RETRYING", "");
-        // poll's control descriptor belongs to the old child and may now be reused.
+        record_state("RETRYING", "");
+        // 古い子の制御用記述子は再利用され得るため、次の監視に移る。
         continue;
       }
     }
@@ -1634,12 +1700,12 @@ int main(int argc, char **argv) {
         if (message.type == CONTROL_READY) {
           if (header) {
             stopped = 1;
-            event("ERROR_CONTROL", "");
+            record_state("ERROR_CONTROL", "");
           }
         } else if (message.type == CONTROL_CONNECTED) {
           if (header) {
             stopped = 1;
-            event("ERROR_CONTROL", "");
+            record_state("ERROR_CONTROL", "");
             continue;
           }
           backend.peer = message.peer;
@@ -1653,11 +1719,11 @@ int main(int argc, char **argv) {
                    host_allowed(&root_authorization, backend.peer)    ? "ROOT"
                    : host_allowed(&shell_authorization, backend.peer) ? "SHELL"
                                                                       : "PENDING");
-          event("PEER", detail);
+          record_state("PEER", detail);
         } else if (message.type == CONTROL_CLOSED || message.type == CONTROL_PONG) {
           if (header || (packet.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
             stopped = 1;
-            event("ERROR_CONTROL", "");
+            record_state("ERROR_CONTROL", "");
             continue;
           }
           backend.probe_deadline = 0;
@@ -1669,7 +1735,7 @@ int main(int argc, char **argv) {
                                backend.token);
           broker_client = -1;
         } else {
-          event("ERROR_CONTROL", "");
+          record_state("ERROR_CONTROL", "");
           stopped = 1;
         }
         if (broker_client >= 0)
@@ -1680,7 +1746,7 @@ int main(int argc, char **argv) {
           break;
         continue;
       } else if (size > 0 && size != sizeof(message)) {
-        event("ERROR_CONTROL", "");
+        record_state("ERROR_CONTROL", "");
         stopped = 1;
       }
     }
@@ -1690,7 +1756,7 @@ int main(int argc, char **argv) {
       continue;
     }
     if (fds[2].revents & POLLNVAL) {
-      event("ERROR_CONTROL", "");
+      record_state("ERROR_CONTROL", "");
       stopped = 1;
     }
     // VPN 検査中に届いた応答も先に処理してから期限を判定する。
@@ -1709,14 +1775,17 @@ int main(int argc, char **argv) {
   drop_backend(&backend);
   if (health >= 0)
     close(health);
-  close(route);
-  close(keys);
-  close(lock);
+cleanup:
+  if (route >= 0)
+    close(route);
+  if (keys >= 0)
+    close(keys);
   unlink(pidpath);
   unlink(binary);
   unlink(su_wrapper);
   unlink(policy_copy);
   if (!terminal_error)
-    event("STOPPED", "");
-  return 0;
+    record_state("STOPPED", "");
+  close(lock);
+  return exit_code;
 }

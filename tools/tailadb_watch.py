@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover one Tail ADB connection using a separately owned, loopback-only ADB server."""
+"""ループバック専用の独立した ADB サーバーで Tail ADB 接続を復旧する。"""
 
 import argparse
 import ipaddress
@@ -32,7 +32,7 @@ def endpoint(value):
 
 
 def phone_health(address, port):
-    # The server sends one small record immediately. No command or secret is transmitted.
+    # 端末から届く短いレコードを読むだけで、コマンドや秘密情報は送信しない。
     with socket.create_connection((address, port), timeout=2) as connection:
         connection.settimeout(2)
         record = bytearray()
@@ -55,7 +55,7 @@ def phone_health(address, port):
 
 
 class OwnedServer:
-    """Only this foreground child is ever terminated; never calls adb kill-server."""
+    """終了対象は自分で起動した子プロセスだけに限定する。"""
 
     def __init__(self, adb, device):
         self.adb = adb
@@ -70,7 +70,7 @@ class OwnedServer:
     def start(self):
         if self.process is not None and self.process.poll() is None:
             return
-        # Pick a fresh private port after each restart. Never adopt a pre-existing server.
+        # 再起動ごとに空きポートを確保し、既存のサーバーは利用しない。
         with socket.socket() as temporary:
             temporary.bind(("127.0.0.1", 0))
             self.port = temporary.getsockname()[1]
@@ -126,8 +126,7 @@ class OwnedServer:
             raise OSError("ADB server rejected the request")
 
     def host(self, service):
-        # Speak the documented smart-socket protocol directly. Unlike invoking an adb client,
-        # this cannot auto-start/adopt an unowned server if the owned process dies mid-request.
+        # 専用プロセスが途中で終了しても他のサーバーを起動・利用しないよう直接通信する。
         with self.connection() as connection:
             self.request(connection, service)
             length = int(self.receive(connection, 4), 16)
@@ -154,7 +153,7 @@ class OwnedServer:
         try:
             self.host("host:disconnect:" + self.device)
         except OSError:
-            # An absent old transport is a normal first-connect state, not a recovery failure.
+            # 初回接続では切断対象がなくても正常。
             pass
         return "connected to" in self.host("host:connect:" + self.device)
 
@@ -185,7 +184,7 @@ class Recovery:
 
     def step(self, state, server, now):
         if state in ("WAITING", "OTHER_HOST"):
-            # A different host owns the single transport. Never evict it to run a probe.
+            # 別ホストの接続を確認処理で切断しない。
             return state
         server.start()
         if server.probe():
@@ -209,8 +208,7 @@ class Recovery:
                 if now - self.auth_since < 20:
                     return "WAITING_FOR_ADB_AUTH"
         except (OSError, subprocess.TimeoutExpired):
-            # A wedged host server can hang even its disconnect command. This is an ADB failure,
-            # not an unreachable phone: count it so the owned server is eventually replaced.
+            # 切断処理のハングも専用サーバーの再起動判定に含める。
             pass
         self.failures += 1
         if self.failures >= 2 and now >= self.restart_after:
@@ -225,6 +223,17 @@ class Recovery:
             self.auth_since = None
             return "SERVER_RESTARTED"
         return "ADB_NOT_RESPONDING"
+
+
+def check_connection(address, health_port, server, recovery):
+    try:
+        state, _generation = phone_health(address, health_port)
+    except (OSError, ValueError):
+        return "WAITING_FOR_PHONE"
+    try:
+        return recovery.step(state, server, time.monotonic())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return f"LOCAL_ADB_ERROR: {error}"
 
 
 def main():
@@ -249,14 +258,8 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     try:
         while True:
-            try:
-                state, _generation = phone_health(address, health_port)
-                status = recovery.step(state, server, time.monotonic())
-                delay = 5 if status == "CONNECTED" else min(delay * 2, 30)
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                status = "WAITING_FOR_PHONE"
-                # No restart storm during Wi-Fi/mobile loss, VPN reconnection, or revoked access.
-                delay = min(delay * 2, 30)
+            status = check_connection(address, health_port, server, recovery)
+            delay = 5 if status == "CONNECTED" else min(delay * 2, 30)
             if status != previous:
                 LOG.info(status)
                 previous = status

@@ -13,6 +13,8 @@ struct fixture {
   struct tailadb_elf_section sections[4];
   struct tailadb_elf_symbol symbols[24];
   struct tailadb_elf_dynamic dynamic[3];
+  // 実行ファイルの下限を満たし、末尾の文字列が欠けるケースも検査する。
+  uint8_t padding[TAILADB_ADBD_MIN_BYTES];
   char strings[1024];
 };
 
@@ -267,7 +269,12 @@ static void test_files(void) {
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) ==
          TAILADB_ELF_AUDIT_READ_FAILED);
   assert(!ftruncate(b, (off_t)elf_size(&auth)));
-  assert(!ftruncate(a, 20 * 1024 * 1024 + 1));
+  assert(!ftruncate(a, TAILADB_ADBD_MAX_BYTES));
+  assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) == TAILADB_ELF_AUDIT_OK);
+  assert(!ftruncate(a, TAILADB_ADBD_MAX_BYTES + 1));
+  assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) ==
+         TAILADB_ELF_AUDIT_READ_FAILED);
+  assert(!ftruncate(a, TAILADB_ADBD_MIN_BYTES - 1));
   assert(tailadb_elf_audit_files(daemon, library, 183, 37, &result) ==
          TAILADB_ELF_AUDIT_READ_FAILED);
   assert(!close(a) && !close(b));

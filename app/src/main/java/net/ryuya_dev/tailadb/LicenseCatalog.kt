@@ -1,5 +1,17 @@
 package net.ryuya_dev.tailadb
 
+import java.util.Collections
+
+internal class LicenseCatalog {
+    private var cached: List<LicenseEntry>? = null
+
+    @Synchronized
+    fun load(app: String, read: (String) -> String): List<LicenseEntry> {
+        cached?.let { return it }
+        return Collections.unmodifiableList(parseLicenses(app, read)).also { cached = it }
+    }
+}
+
 internal data class LicenseEntry(
     val id: String,
     val title: String,
@@ -10,8 +22,20 @@ internal data class LicenseEntry(
 ) {
     val isApp get() = id == "project"
 
-    fun matches(query: String): Boolean =
-        listOf(title, id, license, version).any { it.contains(query.trim(), ignoreCase = true) }
+    private val searchTitle = title.lowercase()
+    private val searchId = id.lowercase()
+    private val searchLicense = license.lowercase()
+    private val searchVersion = version.lowercase()
+
+    fun matches(query: String) = matchesNormalized(query.trim().lowercase())
+
+    internal fun matchesNormalized(query: String) =
+        query in searchTitle || query in searchId || query in searchLicense || query in searchVersion
+}
+
+internal fun List<LicenseEntry>.search(query: String): List<LicenseEntry> {
+    val normalized = query.trim().lowercase()
+    return if (normalized.isEmpty()) this else filter { it.matchesNormalized(normalized) }
 }
 
 private val heading = Regex("""(?m)^===== ([^\r\n]+\.txt) =====\n\n""")

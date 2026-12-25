@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Disposable Linux container only. Exercise the real supervisor helpers and TCP socket options.
+// 使い捨ての Linux コンテナで監視処理と TCP の設定を検査する。
 #define main supervisor_main
 #include "../native/supervisor.c"
 #undef main
@@ -75,11 +75,10 @@ int main(void) {
   struct control_message probe;
   struct authorization allow = {0};
   backend.active = true;
-  health(listener, &address, &backend, &allow, ""); // Unknown hosts receive no state.
+  health(listener, &address, &backend, &allow, ""); // 未登録の接続元には状態を返さない。
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
   backend.active = false;
-  // Loopback stands in for the VPN source inside this host-only test. Production allowlists can
-  // only be populated by parse_authorization, which rejects all non-Tailscale addresses.
+  // テストでは VPN の代わりにループバックを使う。実際の許可リストは Tailscale 以外を拒否する。
   assert(!parse_authorization("127.0.0.1", &allow));
   allow.count = 1;
   allow.addresses[0].s_addr = htonl(INADDR_LOOPBACK);
@@ -100,6 +99,18 @@ int main(void) {
   maybe_probe_backend(&backend, backend.probe_sent_at + 5000, false);
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe));
   assert(probe.type == CONTROL_PROBE && !probe.peer);
+
+  // 送信待ちの間は応答期限を設けず、次の送信成功時に初めて計測する。
+  backend.probe_deadline = 0;
+  int64_t previous = backend.probe_sent_at;
+  while (send(pair[0], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe)) {}
+  assert(errno == EAGAIN || errno == EWOULDBLOCK);
+  maybe_probe_backend(&backend, previous + 5000, false);
+  assert(!backend.probe_deadline && backend.probe_sent_at == previous);
+  while (recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe)) {}
+  maybe_probe_backend(&backend, previous + 5001, false);
+  assert(backend.probe_deadline == previous + 10001);
+  assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe));
   backend.child = 0;
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tWAITING\t0\n");
 

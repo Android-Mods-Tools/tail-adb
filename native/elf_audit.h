@@ -26,7 +26,8 @@ struct tailadb_elf_audit_result {
 };
 
 enum {
-  TAILADB_ELF_ADBD_LIMIT = 20 * 1024 * 1024,
+  TAILADB_ADBD_MIN_BYTES = 100000,
+  TAILADB_ADBD_MAX_BYTES = 20 * 1024 * 1024,
   TAILADB_ELF_AUTH_LIMIT = 8 * 1024 * 1024,
   TAILADB_ELF_MAX_SECTIONS = 4096,
   TAILADB_ELF_MAX_SYMBOLS = 262144,
@@ -228,7 +229,8 @@ tailadb_elf_audit_buffers(const uint8_t *adbd_buf, size_t adbd_size, const uint8
   if (sdk < 30)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   struct tailadb_elf_image adbd, auth;
-  if (!out || adbd_size > TAILADB_ELF_ADBD_LIMIT || auth_size > TAILADB_ELF_AUTH_LIMIT ||
+  if (!out || adbd_size < TAILADB_ADBD_MIN_BYTES || adbd_size > TAILADB_ADBD_MAX_BYTES ||
+      auth_size > TAILADB_ELF_AUTH_LIMIT ||
       !tailadb_elf_parse(adbd_buf, adbd_size, expected_machine, true, &adbd) ||
       !tailadb_elf_parse(auth_buf, auth_size, expected_machine, false, &auth))
     return TAILADB_ELF_AUDIT_INVALID_ELF;
@@ -281,9 +283,11 @@ tailadb_elf_audit_files(const char *adbd_path, const char *auth_path, uint16_t e
   if (sdk < 30)
     return TAILADB_ELF_AUDIT_UNSUPPORTED_SDK;
   size_t adbd_size = 0, auth_size = 0;
-  uint8_t *adbd = tailadb_elf_read(adbd_path, TAILADB_ELF_ADBD_LIMIT, &adbd_size);
-  if (!adbd)
+  uint8_t *adbd = tailadb_elf_read(adbd_path, TAILADB_ADBD_MAX_BYTES, &adbd_size);
+  if (!adbd || adbd_size < TAILADB_ADBD_MIN_BYTES) {
+    free(adbd);
     return TAILADB_ELF_AUDIT_READ_FAILED;
+  }
   uint8_t *auth = tailadb_elf_read(auth_path, TAILADB_ELF_AUTH_LIMIT, &auth_size);
   enum tailadb_elf_audit_status status = TAILADB_ELF_AUDIT_READ_FAILED;
   if (auth)

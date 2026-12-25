@@ -6,7 +6,3 @@
 -optimizationpasses 5
 -allowaccessmodification
 -repackageclasses 'o'
-
-# AndroidManifest 登録コンポーネント
--keep class net.ryuya_dev.tailadb.TailService { *; }
--keep class net.ryuya_dev.tailadb.BootReceiver { *; }

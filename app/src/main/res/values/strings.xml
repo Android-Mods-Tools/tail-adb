@@ -60,13 +60,13 @@
   <string name="authorized_hosts">Authorized hosts</string>
   <string name="auth_require_paired_key">Also require an Android-approved ADB key</string>
   <string name="auth_require_paired_key_explanation">Require an Android-saved ADB key in addition to Tailnet host approval. Change only while the listener is stopped.</string>
-  <string name="android_pairing_settings">Open Android settings</string>
-  <string name="android_pairing_explanation">Use a pairing code or QR code in Developer options → Wireless debugging. If Developer options is hidden, tap Build number seven times in About phone. Android manages this separate connection.</string>
+  <string name="android_pairing_settings">Open Developer options</string>
+  <string name="android_pairing_explanation">Use a pairing code or QR code under Developer options → Wireless debugging. Android manages this separate connection.</string>
   <string name="authorized_hosts_explanation">Manage saved Tailscale IP permissions. Turning off shell also revokes root; turning on root also enables shell.</string>
   <string name="no_authorized_hosts">No authorized hosts</string>
   <string name="root_host_explanation">Every connection starts as the Android shell user. The su command works only for a connected Tailscale IP explicitly allowed here. Changing access restarts this app’s private ADB listener.</string>
   <string name="auto_start">Start automatically</string>
-  <string name="auto_start_explanation">Starts Tail ADB after Android finishes booting, including a software reboot. If root is unavailable, startup stops safely with an error instead of retrying in a loop.</string>
+  <string name="auto_start_explanation">Start Tail ADB once after Android boots. If root is unavailable, start manually after granting permission.</string>
   <string name="tailscale_user">Tailscale VPN user</string>
   <string name="choose_tailscale_user">Choose Android user</string>
   <string name="tailscale_user_explanation">Defaults to the current Android user. Choose another if Tailscale runs in a work or other profile.</string>
@@ -106,4 +106,9 @@
   <string name="root_checking">Checking root access</string>
   <string name="technical">Details</string>
   <string name="version">Version %1$s</string>
+  <string name="host_limit">You can authorize up to %1$d hosts. Remove a host before adding another.</string>
+  <string name="developer_options_guide">If Developer options is hidden, open About phone and tap Build number seven times.</string>
+  <string name="about_phone">Open About phone</string>
+  <string name="state_process">Could not start or contact the ADB supervisor</string>
+  <string name="state_storage">Could not prepare the private ADB files</string>
 </resources>

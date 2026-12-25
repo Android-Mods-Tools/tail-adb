@@ -11,10 +11,12 @@ Linux) native_host=linux-x86_64 ;;
   ;;
 esac
 native_compilers="$native_ndk/toolchains/llvm/prebuilt/$native_host/bin"
-for native_abi in arm64-v8a x86_64; do
+read -r -a native_abis <<< "${TAILADB_ABIS:-arm64-v8a}"
+for native_abi in "${native_abis[@]}"; do
   case "$native_abi" in
   arm64-v8a) native_target=aarch64-linux-android ;;
   x86_64) native_target=x86_64-linux-android ;;
+  *) echo "Unsupported ABI: $native_abi" >&2; exit 1 ;;
   esac
   mkdir -p "$native_output/$native_abi"
   "$native_compilers/${native_target}30-clang" \

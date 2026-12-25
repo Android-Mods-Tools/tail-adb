@@ -18,10 +18,12 @@ internal class StatusRefreshCadence(private val baseMs: Long, private val maxMs:
     }
 }
 
-/** Polls only while the activity is visible; real changes bring the next check forward. */
-internal class StatusRefreshLoop(
+/** 画面を表示している間だけ照会し、状態変更時には次の照会を早める。 */
+internal class StatusRefreshLoop<T>(
     private val snapshot: () -> Any?,
-    private val refresh: () -> Unit,
+    private val refresh: () -> T,
+    private val commit: (T) -> Unit = {},
+    private val dispatch: (() -> Unit) -> Unit = { it() },
     private val executor: ScheduledExecutorService =
         ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true },
     private val quickDelayMs: Long = 1000,
@@ -54,16 +56,19 @@ internal class StatusRefreshLoop(
         synchronized(lock) {
             if (closed || expected != revision) return
         }
-        refresh()
-        val value = snapshot()
-        synchronized(lock) {
-            // A broadcast can arrive during a slow root request. Its faster
-            // check already owns the schedule; do not create a second loop.
-            if (closed || expected != revision) return
-            val delayMs = cadence.completed(hasSnapshot && value == last)
-            last = value
-            hasSnapshot = true
-            schedule(delayMs)
+        val result = refresh()
+        dispatch {
+            synchronized(lock) {
+                // 取得中または描画待ちに届いた変更を、古い結果で上書きしない。
+                if (closed || expected != revision) return@synchronized
+                commit(result)
+                if (closed || expected != revision) return@synchronized
+                val value = snapshot()
+                val delayMs = cadence.completed(hasSnapshot && value == last)
+                last = value
+                hasSnapshot = true
+                schedule(delayMs)
+            }
         }
     }
 

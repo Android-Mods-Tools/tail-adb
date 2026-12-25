@@ -56,14 +56,6 @@ import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
-import java.util.ArrayList
-import java.util.Comparator
-import java.util.TreeSet
-import java.util.concurrent.TimeUnit
-import java.util.function.ToIntFunction
-import kotlin.concurrent.Volatile
-import kotlin.jvm.JvmField
-import kotlin.math.round
 
 class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
@@ -104,7 +96,7 @@ class MainActivity : AppCompatActivity() {
     private var gutter: Int = 0
     private var registered: Boolean = false
     private var renderingAccess: Boolean = false
-    private var statusRefresh: StatusRefreshLoop? = null
+    private var statusRefresh: StatusRefreshLoop<StatusPoll?>? = null
     private val retryRoot = Runnable { requestRoot() }
     private var stoppedDuringRootCheck = false
     private val receiver: BroadcastReceiver =
@@ -118,8 +110,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(saved: Bundle?) {
         if (isMaterialYouEnabled(this)) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(saved)
+        BootReceiver.rememberFirstLaunch(this)
         val config = getResources().getConfiguration()
-        // Wide or landscape windows use a side rail so the scroll area keeps its height.
+        // 横長の画面ではスクロール領域の高さを確保するためナビゲーションを横に置く。
         val wide = config.screenWidthDp >= 600 || config.screenWidthDp > config.screenHeightDp
         val usableWidth = config.screenWidthDp - (if (wide) 80 else 0)
         gutter = dp(Math.max(16, (usableWidth - 640) / 2))
@@ -169,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         settingsScroll!!.setVisibility(View.GONE)
         diagnosticsScroll.visibility = View.GONE
         buildConnection()
+        saved?.getString("portInput")?.let { port?.setText(it) }
         buildSettings()
         buildDiagnostics()
         nav.getMenu().add(0, 1, 0, R.string.connection).setIcon(R.drawable.ic_terminal)
@@ -184,6 +178,10 @@ class MainActivity : AppCompatActivity() {
                     if (item!!.getItemId() == 2) View.VISIBLE else View.GONE,
                 )
                 diagnosticsScroll.visibility = if (item.itemId == 3) View.VISIBLE else View.GONE
+                if (item.itemId == 2) {
+                    val busy = TailService.running || State.isBusy(State.backend(this).code)
+                    renderAuthorizedHosts(authorizedHosts(), !busy)
+                }
                 true
             },
         )
@@ -199,11 +197,12 @@ class MainActivity : AppCompatActivity() {
             diagnosticsScroll.visibility == View.VISIBLE -> 3
             else -> 1
         })
+        outState.putString("portInput", port?.text?.toString())
         outState.putInt("settingsOffset", settingsScroll?.scrollY ?: 0)
     }
 
     private fun buildConnection() {
-        // Status hero: the true state label leads; the primary listener controls live with it.
+        // 現在の状態と待受操作を同じカードに表示する。
         val heroCard = MaterialCardView(this)
         heroCard.radius = dp(24).toFloat()
         heroCard.strokeWidth = 0
@@ -295,9 +294,7 @@ class MainActivity : AppCompatActivity() {
             button(
                 R.string.copy,
                 Runnable {
-                    val detail = State.prefs(this)!!.getString("detail", "")
-                    val value: String? = detail!!.split("\t".toRegex()).toTypedArray()[0]
-                    if (!TextCompatibility.isBlank(value!!)) {
+                    copyableEndpoint(false)?.let { value ->
                         getSystemService<ClipboardManager?>(ClipboardManager::class.java)
                             ?.setPrimaryClip(ClipData.newPlainText("ADB", "adb connect " + value))
                         Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
@@ -312,10 +309,7 @@ class MainActivity : AppCompatActivity() {
             button(
                 R.string.companion_copy,
                 Runnable {
-                    val endpoint: String? =
-                        State.prefs(this)!!.getString("detail", "")!!.split("\t".toRegex())
-                            .toTypedArray()[0]
-                    if (endpoint!!.matches("100\\.[0-9.]+:[0-9]{4,5}".toRegex())) {
+                    copyableEndpoint(true)?.let { endpoint ->
                         getSystemService<ClipboardManager?>(ClipboardManager::class.java)
                             ?.setPrimaryClip(
                                 ClipData.newPlainText(
@@ -350,7 +344,7 @@ class MainActivity : AppCompatActivity() {
             OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                 if (!renderingAccess) {
                     if (checked) {
-                        val peer = State.prefs(this)!!.getString("peer", "")
+                        val peer = State.backend(this).peer
                         confirmRootAccess(peer) { setHostAccess(peer, "allowed_hosts", true) }
                     } else {
                         setCurrentPeerAccess("allowed_hosts", false)
@@ -396,6 +390,9 @@ class MainActivity : AppCompatActivity() {
         panel.addView(forceStart, LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
+    private fun copyableEndpoint(companion: Boolean): String? =
+        if (TailService.applyingAccess) null else State.backend(this).copyableEndpoint(selectedUser(), companion)
+
     private fun savePort(): Boolean {
         val number = port!!.text.toString().toIntOrNull()
         if (number == null || number !in 1024..65535) {
@@ -407,15 +404,11 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    private fun canForceCompatStart(): Boolean {
-        val prefs = State.prefs(this)!!
-        return State.canForceCompatStart(
-            prefs.getString("state", "STOPPED"),
-            prefs.getString("detail", ""),
-            prefs.getString("diagnostic_state", ""),
-            serviceRunning = TailService.running,
-        )
-    }
+    private fun diagnosticState() =
+        State.diagnosticState(State.prefs(this).getString("diagnostic_state", null), TailService.checking)
+
+    private fun canForceCompatStart(backend: BackendStatus = State.backend(this)): Boolean =
+        State.canForceCompatStart(backend.code, backend.detail, diagnosticState(), TailService.running)
 
     private fun confirmForceStart() {
         if (!canForceCompatStart() || !savePort()) return
@@ -433,7 +426,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildSettings() {
-        // Root status first: it gates everything else on this page.
+        // 操作に必要な root 権限の状態を先頭に置く。
         val permissions = group(settings!!, null)
         rootState = text(getString(R.string.root_checking), 16)
         rootState!!.setTypeface(medium())
@@ -550,31 +543,33 @@ class MainActivity : AppCompatActivity() {
         androidPairing.addView(note(getString(R.string.android_pairing_explanation), 13).apply { setPadding(0, dp(12), 0, dp(4)) })
         androidPairing.addView(
             button(R.string.android_pairing_settings, Runnable {
-                val developerOptionsEnabled =
-                    runCatching {
-                        Settings.Global.getInt(
-                            contentResolver,
-                            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-                            0,
-                        ) == 1
-                    }.getOrDefault(false)
-                val action =
-                    if (developerOptionsEnabled) Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
-                    else Settings.ACTION_DEVICE_INFO_SETTINGS
-                try {
-                    startActivity(Intent(action))
-                } catch (_: ActivityNotFoundException) {
-                    startActivity(Intent(Settings.ACTION_SETTINGS))
-                }
+                openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
             }).also { tonal(it) },
             action(),
         )
+        androidPairing.addView(note(getString(R.string.developer_options_guide), 13))
+        androidPairing.addView(
+            button(R.string.about_phone, Runnable {
+                openSettings(Settings.ACTION_DEVICE_INFO_SETTINGS)
+            }, androidx.appcompat.R.attr.borderlessButtonStyle),
+            spacedAction(),
+        )
+    }
+
+    private fun openSettings(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        } catch (_: SecurityException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
     }
 
     private fun renderDiagnostics(code: String, detail: String, networkLabel: Int) {
-        val prefs = State.prefs(this)!!
+        val prefs = State.prefs(this)
         val diagnosticResult =
-            when (prefs.getString("diagnostic_state", "")) {
+            when (if (code == "ERROR_ROOT" || code == "ERROR_AUTO_ROOT") "ERROR_ROOT" else diagnosticState()) {
                 "CHECKING" -> R.string.diagnostic_checking
                 "VERIFIED" -> R.string.diagnostic_verified
                 "TRY_START" -> R.string.diagnostic_try_start
@@ -611,7 +606,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestRoot() {
-        if (!registered || rootAvailable || rootCheckInFlight || TailService.running) return
+        if (!registered || State.rootAvailable || rootCheckInFlight || TailService.running) return
         val delay = nextRootCheckAt - SystemClock.elapsedRealtime()
         if (delay > 0) {
             // 許可ダイアログから戻った直後に再び要求しない。
@@ -620,41 +615,21 @@ class MainActivity : AppCompatActivity() {
         }
         rootCheckInFlight = true
         rootState!!.setText(R.string.root_checking)
-        Thread({
-            val allowed = try {
-                val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
-                try {
-                    p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0 &&
-                        p.inputStream.bufferedReader().use { it.readText().contains("uid=0(") }
-                } finally {
-                    p.destroyForcibly()
-                }
-            } catch (_: Exception) {
-                false
-            }
-            runOnUiThread {
-                rootCheckInFlight = false
-                // 確認中にサービスが取得した権限を、遅れて届いた失敗で取り消さない。
-                if (allowed) confirmRoot()
-                if (rootAvailable) {
-                    sendBroadcast(Intent(State.ACTION).setPackage(packageName))
-                } else {
-                    nextRootCheckAt = SystemClock.elapsedRealtime() + ROOT_RETRY_DELAY_MS
-                    if (!TailService.running) State.set(this, "ERROR_ROOT", "")
-                    if (registered) render()
-                }
-            }
-        }, "TailAdbRootCheck").start()
+        TailService.checkRoot(applicationContext) {
+            rootCheckInFlight = false
+            nextRootCheckAt = if (State.rootAvailable) 0L else SystemClock.elapsedRealtime() + ROOT_RETRY_DELAY_MS
+            if (registered) render()
+        }
     }
 
     private fun setCurrentPeerAccess(preference: String, allowed: Boolean) {
-        val peer = State.prefs(this)!!.getString("peer", "")
-        if (peer == null || TextCompatibility.isBlank(peer)) return
+        val peer = State.backend(this).peer
+        if (TextCompatibility.isBlank(peer)) return
         setHostAccess(peer, preference, allowed)
     }
 
     private fun confirmRootAccess(peer: String?, grant: () -> Unit) {
-        // Restore the saved state while the confirmation is open.
+        // 許可の確認中は保存済みの状態に戻す。
         render()
         if (peer == null || TextCompatibility.isBlank(peer)) return
         MaterialAlertDialogBuilder(this)
@@ -665,176 +640,162 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun setHostAccess(peer: String?, preference: String, allowed: Boolean) {
+    private var savedShell: String? = null
+    private var savedRoot: String? = null
+    private var cachedHosts = AuthorizedHosts(emptySet(), emptySet())
+    private var renderedHosts: AuthorizedHosts? = null
+    private var hostsEnabled = false
+    private val hostRows = mutableMapOf<String, HostRow>()
+
+    private fun authorizedHosts(): AuthorizedHosts {
         val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val saved = preferences.getString(preference, "")
-        val hosts = TreeSet<String?>()
-        if (saved != null)
-            for (item in TextCompatibility.split(saved, ",")) if (!TextCompatibility.isBlank(item))
-                hosts.add(item)
-        if (allowed) hosts.add(peer) else hosts.remove(peer)
-        val edit = preferences.edit().putString(preference, hosts.joinToString(","))
-        if (preference == "allowed_hosts" && allowed) {
-            val shell = hostSet(preferences.getString("shell_hosts", ""))
-            shell.add(peer)
-            edit.putString("shell_hosts", shell.joinToString(","))
-        } else if (preference == "shell_hosts" && !allowed) {
-            val root = hostSet(preferences.getString("allowed_hosts", ""))
-            root.remove(peer)
-            edit.putString("allowed_hosts", root.joinToString(","))
+        val shell = preferences.getString("shell_hosts", "").orEmpty()
+        val root = preferences.getString("allowed_hosts", "").orEmpty()
+        if (shell != savedShell || root != savedRoot) {
+            cachedHosts = AuthorizedHosts.parse(shell, root)
+            savedShell = shell
+            savedRoot = root
         }
-        edit.apply()
-        val state = State.prefs(this)!!.getString("state", "STOPPED")
-        if (state != "STOPPED" && !state!!.startsWith("ERROR_"))
+        return cachedHosts
+    }
+
+    private fun setHostAccess(peer: String, preference: String, allowed: Boolean) {
+        val next = authorizedHosts().change(peer, preference == "allowed_hosts", allowed)
+        if (next == null) {
+            Toast.makeText(this, getString(R.string.host_limit, MAX_ALLOWED_HOSTS), Toast.LENGTH_LONG).show()
+            render()
+            return
+        }
+        getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+            .putString("shell_hosts", next.shell.joinToString(","))
+            .putString("allowed_hosts", next.root.joinToString(","))
+            .apply()
+        val state = State.backend(this).code
+        if (state != "STOPPED" && !state.startsWith("ERROR_"))
             startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_APPLY_ACCESS))
         render()
     }
 
-    private fun renderAuthorizedHosts(shell: TreeSet<String?>, root: TreeSet<String?>) {
-        authorizedHostsList!!.removeAllViews()
-        val all = TreeSet<String?>(shell)
-        all.addAll(root)
-        if (all.isEmpty()) {
-            authorizedHostsList!!.addView(
-                note(getString(R.string.no_authorized_hosts), 14).apply {
-                    setGravity(Gravity.CENTER_HORIZONTAL)
-                    setPadding(0, dp(12), 0, dp(14))
-                },
-                LayoutParams(-1, -2),
-            )
-            return
-        }
-        var first = true
-        for (host in all) {
-            if (!first) authorizedHostsList!!.addView(divider())
-            first = false
-            val content = LinearLayout(this)
-            content.setOrientation(LinearLayout.VERTICAL)
-            val address = text(host, 15)
-            address.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            address.setPadding(0, dp(10), 0, 0)
-            content.addView(address)
-            val shellAccess = switchRow()
-            shellAccess.setText(R.string.shell_access)
-            shellAccess.setChecked(shell.contains(host))
-            shellAccess.isEnabled = !TailService.running
-            shellAccess.setOnCheckedChangeListener(
-                OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
-                    setHostAccess(host, "shell_hosts", checked)
-                },
-            )
-            content.addView(shellAccess, LayoutParams(-1, -2))
-            val rootAccess = switchRow()
+    private inner class HostRow(val host: String) {
+        val content = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        val separator = divider()
+        val shell = switchRow()
+        val rootAccess = switchRow()
+
+        init {
+            content.addView(separator)
+            content.addView(text(host, 15).apply {
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(0, dp(10), 0, 0)
+            })
+            shell.setText(R.string.shell_access)
+            shell.setOnCheckedChangeListener { _, checked ->
+                if (!renderingAccess) setHostAccess(host, "shell_hosts", checked)
+            }
             rootAccess.setText(R.string.root_access)
-            rootAccess.setChecked(root.contains(host))
-            rootAccess.isEnabled = !TailService.running
-            rootAccess.setOnCheckedChangeListener(
-                OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
-                    if (checked) confirmRootAccess(host) {
-                        setHostAccess(host, "allowed_hosts", true)
-                    } else setHostAccess(host, "allowed_hosts", false)
-                },
-            )
+            rootAccess.setOnCheckedChangeListener { button, checked ->
+                if (renderingAccess) return@setOnCheckedChangeListener
+                if (checked) {
+                    // 確認を取り消しても再利用中の行に未確定の許可を残さない。
+                    renderingAccess = true
+                    button.isChecked = false
+                    renderingAccess = false
+                    confirmRootAccess(host) { setHostAccess(host, "allowed_hosts", true) }
+                } else setHostAccess(host, "allowed_hosts", false)
+            }
+            content.addView(shell, LayoutParams(-1, -2))
             content.addView(rootAccess, LayoutParams(-1, -2))
-            authorizedHostsList!!.addView(content, LayoutParams(-1, -2))
         }
     }
 
-    private fun hostSet(saved: String?): TreeSet<String?> {
-        val hosts = TreeSet<String?>()
-        if (saved != null)
-            for (item in TextCompatibility.split(saved, ",")) if (!TextCompatibility.isBlank(item))
-                hosts.add(item)
-        return hosts
+    private fun renderAuthorizedHosts(hosts: AuthorizedHosts, enabled: Boolean) {
+        if (settingsScroll?.visibility != View.VISIBLE) return
+        if (renderedHosts == hosts && hostsEnabled == enabled) return
+        val list = requireNotNull(authorizedHostsList)
+        for (host in hostRows.keys - hosts.addresses) list.removeView(hostRows.remove(host)?.content)
+        if (hosts.addresses.isEmpty()) {
+            if (list.childCount == 0) list.addView(
+                note(getString(R.string.no_authorized_hosts), 14).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(0, dp(12), 0, dp(14))
+                }, LayoutParams(-1, -2),
+            )
+        } else {
+            if (hostRows.isEmpty() && list.childCount > 0) list.removeViewAt(0)
+            renderingAccess = true
+            try {
+                hosts.addresses.forEachIndexed { index, host ->
+                    val row = hostRows.getOrPut(host) {
+                        HostRow(host).also { list.addView(it.content, index, LayoutParams(-1, -2)) }
+                    }
+                    row.separator.visibility = if (index == 0) View.GONE else View.VISIBLE
+                    row.shell.isChecked = host in hosts.shell
+                    row.rootAccess.isChecked = host in hosts.root
+                    row.shell.isEnabled = enabled
+                    row.rootAccess.isEnabled = enabled
+                }
+            } finally {
+                renderingAccess = false
+            }
+        }
+        renderedHosts = hosts
+        hostsEnabled = enabled
     }
 
     private fun currentUserId(): Int {
         return Process.myUid() / 100000
     }
 
-    private fun userLabel(handle: UserHandle): String? {
+    private fun selectedUser() = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        .getInt("tailscale_user", currentUserId())
+
+    private fun userLabel(handle: UserHandle): String {
         val id = handle.hashCode()
         if (id == currentUserId()) return getString(R.string.current_user, id)
-        val badged =
-            getPackageManager().getUserBadgedLabel(getString(R.string.tailscale_profile), handle)
+        val badged = packageManager.getUserBadgedLabel(getString(R.string.tailscale_profile), handle)
         return getString(R.string.other_user, badged, id)
     }
 
-    private fun availableProfiles(): MutableList<UserHandle?> {
-        val profiles =
-            ArrayList<UserHandle?>(
-                getSystemService<UserManager?>(UserManager::class.java)
-                    ?.getUserProfiles()
-                    .orEmpty(),
-            )
-        profiles.sortWith(
-            Comparator.comparingInt<UserHandle?>(
-                ToIntFunction { profile: UserHandle? ->
-                    if (profile.hashCode() == currentUserId()) Int.MIN_VALUE else profile.hashCode()
-                },
-            ),
-        )
-        return profiles
+    private fun availableProfiles(): List<UserHandle> {
+        val current = currentUserId()
+        return getSystemService(UserManager::class.java)?.userProfiles.orEmpty()
+            .sortedBy { if (it.hashCode() == current) Int.MIN_VALUE else it.hashCode() }
     }
 
-    private fun userLabel(id: Int): String? {
-        for (profile in availableProfiles()) if (profile.hashCode() == id)
-            return userLabel(profile!!)
-        return getString(R.string.android_user_id, id)
-    }
+    private data class VpnCandidate(val userId: Int, val ip: String, val iface: String)
 
-    private class VpnCandidate(userId: Int, ip: String, iface: String) {
-        @JvmField val userId: Int
-        @JvmField val ip: String
-        @JvmField val iface: String
-
-        init {
-            this.userId = userId
-            this.ip = ip
-            this.iface = iface
+    private fun vpnCandidates(backend: BackendStatus): List<VpnCandidate> {
+        if (!backend.code.startsWith("WAITING_")) return emptyList()
+        return backend.fields.drop(1).mapNotNull { entry ->
+            val values = entry.split(',')
+            if (values.size != 3 || !candidateIp.matches(values[1]) || !candidateInterface.matches(values[2]))
+                return@mapNotNull null
+            val userId = values[0].toIntOrNull() ?: return@mapNotNull null
+            if (userId !in 0..21474) return@mapNotNull null
+            VpnCandidate(userId, values[1], values[2])
         }
-    }
-
-    private fun vpnCandidates(detail: String): MutableList<MainActivity.VpnCandidate?> {
-        val candidates = ArrayList<MainActivity.VpnCandidate?>()
-        val fields = detail.split("\\t".toRegex()).toTypedArray()
-        for (i in 1 until fields.size) {
-            val values = fields[i].split(",".toRegex()).toTypedArray()
-            if (
-                values.size != 3 ||
-                    !values[0].matches("[0-9]{1,5}".toRegex()) ||
-                    !values[1].matches(
-                        "100\\.(6[4-9]|[78][0-9]|9[0-9]|1[01][0-9]|12[0-7])\\.[0-9]{1,3}\\.[0-9]{1,3}"
-                            .toRegex(),
-                    ) ||
-                    !values[2].matches("[A-Za-z0-9_.-]{1,15}".toRegex())
-            )
-                continue
-            try {
-                candidates.add(MainActivity.VpnCandidate(values[0].toInt(), values[1], values[2]))
-            } catch (ignored: NumberFormatException) {}
-        }
-        return candidates
     }
 
     private fun selectTailscaleUser(id: Int) {
+        val state = State.backend(this).code
+        if (TailService.running || State.isBusy(state)) return
         val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (preferences.getInt("tailscale_user", currentUserId()) == id) return
         preferences.edit().putInt("tailscale_user", id).apply()
-        val state = State.prefs(this)!!.getString("state", "STOPPED")
         if (State.isBackendActive(state))
-            startService(Intent(this, TailService::class.java).setAction("RESTART"))
+            startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_RESTART))
         render()
     }
 
-    private fun renderVpnCandidates(code: String, detail: String) {
-        val candidates = vpnCandidates(detail)
-        val visible: Boolean = code.startsWith("WAITING_") && !candidates.isEmpty()
-        vpnCandidatesCard!!.setVisibility(if (visible) View.VISIBLE else View.GONE)
-        if (!visible) return
-        val selected =
-            getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getInt("tailscale_user", currentUserId())
+    private fun renderVpnCandidates(
+        backend: BackendStatus,
+        selected: Int,
+        enabled: Boolean,
+        labelFor: (Int) -> String,
+    ) {
+        val candidates = vpnCandidates(backend)
+        vpnCandidatesCard!!.visibility = if (candidates.isEmpty()) View.GONE else View.VISIBLE
+        if (candidates.isEmpty()) return
         vpnCandidatesTitle!!.setText(
             getResources()
                 .getQuantityString(
@@ -844,7 +805,7 @@ class MainActivity : AppCompatActivity() {
                 ),
         )
         vpnCandidatesMessage!!.setText(
-            if (code == "WAITING_MULTIPLE_TAILSCALE") R.string.vpn_candidates_same_user
+            if (backend.code == "WAITING_MULTIPLE_TAILSCALE") R.string.vpn_candidates_same_user
             else R.string.vpn_candidates_choose,
         )
         vpnCandidatesList!!.removeAllViews()
@@ -855,13 +816,15 @@ class MainActivity : AppCompatActivity() {
             row.radius = dp(16).toFloat()
             row.cardElevation = 0f
             row.setCardBackgroundColor(color(row, M.colorSurface))
-            row.setClickable(candidate!!.userId != selected)
-            row.setFocusable(candidate!!.userId != selected)
-            row.setStrokeWidth(dp(if (candidate!!.userId == selected) 2 else 1))
+            val selectable = enabled && candidate.userId != selected
+            row.isEnabled = enabled
+            row.isClickable = selectable
+            row.isFocusable = selectable
+            row.setStrokeWidth(dp(if (candidate.userId == selected) 2 else 1))
             row.setStrokeColor(
                 MaterialColors.getColor(
                     row,
-                    if (candidate!!.userId == selected) androidx.appcompat.R.attr.colorPrimary
+                    if (candidate.userId == selected) androidx.appcompat.R.attr.colorPrimary
                     else com.google.android.material.R.attr.colorOutline,
                 ),
             )
@@ -878,51 +841,39 @@ class MainActivity : AppCompatActivity() {
             val labels = LinearLayout(this)
             labels.setOrientation(LinearLayout.VERTICAL)
             labels.setPadding(dp(12), 0, dp(8), 0)
-            val name = text(userLabel(candidate!!.userId), 15)
+            val name = text(labelFor(candidate.userId), 15)
             name.setTypeface(medium())
             labels.addView(name)
-            val network = note(candidate!!.ip + "  ·  " + candidate!!.iface, 13)
+            val network = note(candidate.ip + "  ·  " + candidate.iface, 13)
             network.setTypeface(Typeface.MONOSPACE)
             network.setPadding(0, dp(2), 0, 0)
             labels.addView(network)
             rowContent.addView(labels, LayoutParams(0, -2, 1f))
             val choice = Chip(this)
             choice.setText(
-                if (candidate!!.userId == selected) R.string.vpn_candidate_selected
+                if (candidate.userId == selected) R.string.vpn_candidate_selected
                 else R.string.vpn_candidate_use,
             )
             choice.setCheckable(false)
             choice.setClickable(false)
+            choice.isEnabled = enabled
             rowContent.addView(choice)
             row.addView(rowContent)
-            if (candidate!!.userId != selected)
-                row.setOnClickListener(
-                    android.view.View.OnClickListener { v: View? ->
-                        selectTailscaleUser(candidate!!.userId)
-                    },
-                )
+            if (selectable) row.setOnClickListener { selectTailscaleUser(candidate.userId) }
             vpnCandidatesList!!.addView(row, rowParams)
         }
     }
 
     private fun showVpnUserDialog() {
         val profiles = availableProfiles()
-        val detected = vpnCandidates(State.prefs(this)!!.getString("detail", "")!!)
-        val labels =
-            profiles
-                .stream()
-                .map<String?> { profile: UserHandle? ->
-                    val label = userLabel(profile!!)
-                    for (candidate in detected) if (candidate!!.userId == profile.hashCode())
-                        return@map label + "\n" + candidate!!.ip + "  ·  " + candidate!!.iface
-                    label
-                }
-                .toArray { size -> arrayOfNulls<String>(size) }
-        val selected =
-            getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getInt("tailscale_user", currentUserId())
-        var checked: Int = 0
-        for (i in profiles.indices) if (profiles.get(i).hashCode() == selected) checked = i
+        val detected = vpnCandidates(State.backend(this))
+        val labels = profiles.map { profile ->
+            val label = userLabel(profile)
+            val candidate = detected.firstOrNull { it.userId == profile.hashCode() }
+            if (candidate == null) label else "$label\n${candidate.ip}  ·  ${candidate.iface}"
+        }.toTypedArray()
+        val selected = selectedUser()
+        val checked = profiles.indexOfFirst { it.hashCode() == selected }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.choose_tailscale_user)
             .setSingleChoiceItems(
@@ -941,13 +892,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        val code = State.prefs(this)!!.getString("state", "STOPPED").orEmpty()
-        val detail = State.prefs(this)!!.getString("detail", "")
-        val accessUpdate = TailService.accessUpdate
-        val active: Boolean = code == "LISTENING"
-        val busy: Boolean = code == "STARTING" || code == "RETRYING" || code == "STOPPING"
-        val backend = State.isBackendActive(code)
-        status!!.setText(if (accessUpdate != null) R.string.state_applying_access else State.label(code))
+        val backend = State.backend(this)
+        val code = backend.code
+        val detail = backend.detail
+        val applyingAccess = TailService.applyingAccess
+        val active = code == "LISTENING"
+        val busy = State.isBusy(code) || TailService.running
+        val started = State.isBackendActive(code)
+        status!!.setText(if (applyingAccess) R.string.state_applying_access else State.label(code))
         badge!!.setText(R.string.technical)
         val icon: Int =
             if (active) R.drawable.ic_shield
@@ -956,9 +908,10 @@ class MainActivity : AppCompatActivity() {
         badge!!.setChipIconResource(icon)
         rootState!!.setText(
             when {
-                rootAvailable -> R.string.root_allowed
+                code == "ERROR_ROOT" || code == "ERROR_AUTO_ROOT" -> R.string.state_root
+                State.rootAvailable -> R.string.root_allowed
                 rootCheckInFlight -> R.string.root_checking
-                code == "ERROR_ROOT" || nextRootCheckAt > 0 -> R.string.state_root
+                nextRootCheckAt > 0 -> R.string.state_root
                 else -> R.string.root_checking
             },
         )
@@ -970,27 +923,15 @@ class MainActivity : AppCompatActivity() {
             )
         shield!!.setColorFilter(color)
         applyHeroTone(if (code.startsWith("ERROR_")) 2 else if (active) 1 else 0)
-        progress!!.setVisibility(if (busy || accessUpdate != null) View.VISIBLE else View.GONE)
-        val selectedUser =
-            getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getInt("tailscale_user", currentUserId())
-        val checkAge: Long =
-            SystemClock.elapsedRealtime() - State.prefs(this)!!.getLong("network_time", 0)
-        val checked: Boolean =
-            State.prefs(this)!!.getInt("network_user", -1) == selectedUser &&
-                checkAge >= 0 &&
-                checkAge < 45000
-        var result: String? =
-            if (checked) State.prefs(this)!!.getString("network_state", "") else ""
-        val vpnFields = detail!!.split("\t".toRegex()).toTypedArray()
-        val selectedMatches: Boolean =
-            !active || (vpnFields.size >= 3 && selectedUser.toString() == vpnFields[2])
-        if (!checked && active && vpnFields.size >= 3 && selectedUser.toString() == vpnFields[2])
-            result = "READY"
-        if (!selectedMatches) result = "MISMATCH"
-        else if (code == "WAITING_SELECTED_USER") result = "OTHER_USER"
-        else if (code == "WAITING_TAILSCALE") result = "UNAVAILABLE"
-        else if (code == "WAITING_NETWORK_INSPECTION") result = "INSPECTION_ERROR"
+        progress!!.visibility = if (busy) View.VISIBLE else View.GONE
+        val selected = selectedUser()
+        val profiles = availableProfiles()
+        val labels = mutableMapOf<Int, String>()
+        fun labelFor(id: Int): String = labels.getOrPut(id) {
+            profiles.firstOrNull { it.hashCode() == id }?.let { userLabel(it) }
+                ?: getString(R.string.android_user_id, id)
+        }
+        val result = backend.networkResult(selected, State.networkResult(this, selected))
         val checkLabel: Int =
             when (result) {
                 "READY" -> R.string.network_verified
@@ -998,40 +939,31 @@ class MainActivity : AppCompatActivity() {
                 "MISMATCH" -> R.string.network_mismatch
                 "MULTIPLE" -> R.string.state_multiple_tailscale
                 "UNAVAILABLE" -> R.string.network_not_connected
+                "RECOVERY" -> R.string.state_network_recovery
                 "INSPECTION_ERROR" -> R.string.state_network_inspection
                 else -> R.string.network_unverified
             }
         networkUser!!.setText(
-            getString(R.string.network_user_status, userLabel(selectedUser),
-                getString(if (accessUpdate != null) R.string.state_applying_access else checkLabel)),
+            getString(R.string.network_user_status, labelFor(selected),
+                getString(if (applyingAccess) R.string.state_applying_access else checkLabel)),
         )
         renderDiagnostics(code, detail, checkLabel)
-        verifyNetwork!!.setEnabled(!TailService.running)
-        val host = (accessUpdate?.detail ?: detail.orEmpty()).substringBefore('\t')
-        endpoint!!.setText(if ((active || accessUpdate != null) && host.isNotBlank()) "adb connect $host" else "—")
-        copy!!.setEnabled(accessUpdate == null && active && selectedMatches)
-        val endpointFields = detail!!.split("\t".toRegex()).toTypedArray()
-        companionCopy!!.setEnabled(
-            accessUpdate == null && active &&
-                selectedMatches &&
-                endpointFields.size >= 5 &&
-                endpointFields[4].matches("[1-9][0-9]{3,4}".toRegex()),
-        )
-        start!!.setEnabled(!TailService.running && !busy && !backend)
-        stop!!.setEnabled(!TailService.running && backend)
-        forceStart.visibility = if (canForceCompatStart()) View.VISIBLE else View.GONE
-        port!!.setEnabled(!TailService.running && !backend)
-        requirePairedKey.isEnabled = !TailService.running && !busy && !backend &&
-            code != "AUTO_STARTING"
-        renderVpnCandidates(code, detail!!)
-        val peer = accessUpdate?.peer ?: State.prefs(this)!!.getString("peer", "")
-        val accessPreferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val shellHosts = hostSet(accessPreferences.getString("shell_hosts", ""))
-        val rootHosts = hostSet(accessPreferences.getString("allowed_hosts", ""))
-        val shellAllowed = shellHosts.contains(peer)
-        val peerAllowed = rootHosts.contains(peer)
+        verifyNetwork!!.isEnabled = !busy
+        endpoint!!.text = backend.endpoint?.let { "adb connect $it" } ?: "—"
+        copy!!.isEnabled = !applyingAccess && backend.copyableEndpoint(selected, false) != null
+        companionCopy!!.isEnabled = !applyingAccess && backend.copyableEndpoint(selected, true) != null
+        start!!.isEnabled = !busy && !started
+        stop!!.isEnabled = !TailService.running && started
+        forceStart.visibility = if (canForceCompatStart(backend)) View.VISIBLE else View.GONE
+        port!!.isEnabled = !busy && !started
+        requirePairedKey.isEnabled = !busy && !started
+        renderVpnCandidates(backend, selected, !busy, ::labelFor)
+        val peer = TailService.updatingPeer ?: backend.peer
+        val hosts = authorizedHosts()
+        val shellAllowed = peer in hosts.shell
+        val peerAllowed = peer in hosts.root
         peerState!!.setText(
-            if (peer == null || TextCompatibility.isBlank(peer)) "—"
+            if (TextCompatibility.isBlank(peer)) "—"
             else
                 (peer +
                     "  ·  " +
@@ -1044,17 +976,12 @@ class MainActivity : AppCompatActivity() {
         shellToggle!!.setChecked(shellAllowed)
         rootToggle!!.setChecked(peerAllowed)
         renderingAccess = false
-        val havePeer: Boolean = peer != null && !TextCompatibility.isBlank(peer)
-        shellToggle!!.setEnabled(havePeer && !TailService.running)
-        rootToggle!!.setEnabled(havePeer && !TailService.running)
-        renderAuthorizedHosts(shellHosts, rootHosts)
-        if (vpnUser != null) {
-            val selected =
-                getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    .getInt("tailscale_user", currentUserId())
-            vpnUser!!.setText(userLabel(selected))
-            vpnUser!!.setEnabled(!TailService.running && !busy)
-        }
+        val havePeer = !TextCompatibility.isBlank(peer)
+        shellToggle!!.isEnabled = havePeer && !busy
+        rootToggle!!.isEnabled = havePeer && !busy
+        renderAuthorizedHosts(hosts, !busy)
+        vpnUser!!.text = labelFor(selected)
+        vpnUser!!.isEnabled = !busy
         badge!!.setOnClickListener(
             android.view.View.OnClickListener { v: View? ->
                 MaterialAlertDialogBuilder(this)
@@ -1066,7 +993,7 @@ class MainActivity : AppCompatActivity() {
                                 append("\n\n")
                             }
                             append(code)
-                            if (!detail.isNullOrBlank()) append("\n\n").append(detail)
+                            if (detail.isNotBlank()) append("\n\n").append(detail)
                         },
                     )
                     .setPositiveButton(android.R.string.ok, null)
@@ -1091,20 +1018,12 @@ class MainActivity : AppCompatActivity() {
         registered = true
         statusRefresh =
             StatusRefreshLoop(
-                snapshot = {
-                    val state = State.prefs(this)!!
-                    listOf(
-                        state.getString("state", null),
-                        state.getString("detail", null),
-                        state.getString("peer", null),
-                    )
-                },
-                refresh = {
-                    if (rootAvailable && !TailService.running)
-                        TailService.refreshState(getApplicationContext())
-                    runOnUiThread {
-                        if (statusRefresh != null && !isFinishing) render()
-                    }
+                snapshot = { State.backend(this) },
+                refresh = { TailService.poll(applicationContext) },
+                dispatch = { update -> runOnUiThread { update() } },
+                commit = { result ->
+                    if (registered && !isFinishing && !isDestroyed &&
+                        result != null && TailService.commitPoll(applicationContext, result)) render()
                 },
             )
         requestRoot()
@@ -1130,10 +1049,7 @@ class MainActivity : AppCompatActivity() {
         return Math.round(value * getResources().getDisplayMetrics().density)
     }
 
-    // ---- Shared presentation language ("labelled groups") ----
-    // Page: centered column capped at ~640dp. Section label above a quiet filled group.
-    // Rows inside groups are separated by hairline dividers instead of nested cards.
-
+    // ページ幅を約 640dp に抑え、グループ内の行は細い区切り線で分ける。
     private fun page(): LinearLayout {
         val box = LinearLayout(this)
         box.setOrientation(LinearLayout.VERTICAL)
@@ -1191,11 +1107,8 @@ class MainActivity : AppCompatActivity() {
             1 -> M.colorPrimaryContainer
             else -> M.colorSecondaryContainer
         }
-        // Tinted surface + accent outline instead of a full-strength container fill, so the
-        // primary/outlined buttons and disabled labels inside the panel stay legible.
+        // 薄い背景とテーマの強調色を使い、無効なボタンも読み取れるようにする。
         val accent = when (tone) {
-            // Material's theme-aware error role (dark red in light, light pink in dark);
-            // the framework android:colorError is a fixed orange that fails contrast on the light tint.
             2 -> color(card, androidx.appcompat.R.attr.colorError)
             1 -> color(card, androidx.appcompat.R.attr.colorPrimary)
             else -> color(card, M.colorOnSurface)
@@ -1246,7 +1159,7 @@ class MainActivity : AppCompatActivity() {
         return s
     }
 
-    /** Full-width action with natural height so long or large-scaled labels wrap instead of clipping. */
+    /** 長いラベルも折り返せるように高さを内容に合わせる。 */
     private fun action(): LayoutParams {
         val lp = LayoutParams(-1, -2)
         lp.topMargin = dp(6)
@@ -1254,7 +1167,7 @@ class MainActivity : AppCompatActivity() {
         return lp
     }
 
-    /** Text-button row: pulled left by the button's 12dp inner padding so labels align with body text. */
+    /** ボタンの内側の余白を相殺して本文の先頭に合わせる。 */
     private fun spacedAction(): LayoutParams {
         val lp = LayoutParams(-1, -2)
         lp.topMargin = dp(2)
@@ -1291,10 +1204,7 @@ class MainActivity : AppCompatActivity() {
         private const val ROOT_RETRY_DELAY_MS = 5_000L
         private var rootCheckInFlight = false
         private var nextRootCheckAt = 0L
-        @Volatile private var rootAvailable: Boolean = false
-
-        internal fun confirmRoot() {
-            rootAvailable = true
-        }
+        private val candidateIp = Regex("""100\.(?:6[4-9]|[78][0-9]|9[0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}""")
+        private val candidateInterface = Regex("[A-Za-z0-9_.-]{1,15}")
     }
 }

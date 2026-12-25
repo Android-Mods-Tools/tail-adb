@@ -6,78 +6,151 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import kotlin.jvm.JvmStatic
 
+private val endpointPattern = Regex("""100\.(?:6[4-9]|[78][0-9]|9[0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{4,5}""")
+
+internal data class BackendStatus(val code: String, val detail: String = "", val peer: String = "") {
+    val fields = detail.split('\t')
+    val endpoint = if (code == "LISTENING") fields.first().takeIf {
+        endpointPattern.matches(it) && it.substringAfter(':').toInt() in 1024..65535 &&
+            it.substringBefore(':').split('.').all { part -> part.toInt() <= 255 }
+    } else null
+
+    fun matchesUser(user: Int) = code == "LISTENING" && fields.getOrNull(2) == user.toString()
+
+    fun copyableEndpoint(user: Int, companion: Boolean): String? {
+        if (!matchesUser(user)) return null
+        if (companion && fields.getOrNull(4)?.toIntOrNull() !in 1024..65535) return null
+        return endpoint
+    }
+
+    fun networkResult(user: Int, cached: String?): String? = when (code) {
+        "LISTENING" -> if (matchesUser(user)) cached ?: "READY" else "MISMATCH"
+        "WAITING_SELECTED_USER" -> "OTHER_USER"
+        "WAITING_MULTIPLE_TAILSCALE" -> "MULTIPLE"
+        "WAITING_TAILSCALE" -> "UNAVAILABLE"
+        "WAITING_NETWORK_RECOVERY" -> "RECOVERY"
+        "WAITING_NETWORK_INSPECTION" -> "INSPECTION_ERROR"
+        else -> cached
+    }
+}
+
+internal data class NetworkCheck(val result: String, val user: Int, val boot: Int, val time: Long) {
+    fun validResult(selected: Int, currentBoot: Int, now: Long): String? =
+        result.takeIf { boot >= 0 && boot == currentBoot && user == selected && now - time in 0L until 45_000L }
+}
+
 object State {
-    const val ACTION: String = "net.ryuya_dev.tailadb.STATE"
+    const val ACTION = "net.ryuya_dev.tailadb.STATE"
+    private var currentStatus: BackendStatus? = null
+    private var currentBoot: Int? = null
+    @Volatile
+    internal var rootAvailable = false
+        private set
 
-    @JvmStatic
-    fun prefs(c: Context): SharedPreferences? {
-        return c.getSharedPreferences("state", Context.MODE_PRIVATE)
+    fun prefs(context: Context): SharedPreferences =
+        context.getSharedPreferences("state", Context.MODE_PRIVATE)
+
+    internal fun notifyChange(context: Context) {
+        context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
     }
 
-    @JvmStatic
-    fun set(c: Context, value: String?, detail: String?) {
-        val preferences = prefs(c)!!
-        val nextDetail = detail.orEmpty().take(1000)
-        if (
-            preferences.getString("state", null) == value &&
-                preferences.getString("detail", "") == nextDetail
+    internal fun isTransient(code: String) =
+        code == "STARTING" || code == "STOPPING" || code == "AUTO_STARTING" || code == "CHECKING"
+
+    internal fun diagnosticState(saved: String?, checking: Boolean): String =
+        if (checking) "CHECKING" else saved.orEmpty().takeUnless(::isTransient).orEmpty()
+
+    // メインスレッドで確定した状態を共有し、同じ詳細を描画のたびに解析し直さない。
+    internal fun backend(context: Context): BackendStatus {
+        currentStatus?.let { return it }
+        val saved = prefs(context)
+        val stored = saved.getString("state", "STOPPED").orEmpty()
+        val code = stored.takeUnless(::isTransient) ?: "STOPPED"
+        // 旧版で処理中に終了した場合に残っている値も初回に取り除く。
+        val staleDiagnostic = saved.getString("diagnostic_state", null) == "CHECKING"
+        if (code != stored || staleDiagnostic) {
+            val cleanup = saved.edit()
+            if (code != stored) cleanup.remove("state").remove("detail").remove("peer")
+            if (staleDiagnostic) cleanup.remove("diagnostic_state")
+            cleanup.apply()
+        }
+        val initial = BackendStatus(
+            code,
+            if (code == "STOPPED") "" else saved.getString("detail", "").orEmpty(),
+            if (code == "LISTENING") saved.getString("peer", "").orEmpty() else "",
         )
-            return
-        preferences
-            .edit()
-            .putString("state", value)
-            .putString(
-                "detail",
-                nextDetail,
-            )
-            .apply()
-        c.sendBroadcast(Intent(State.ACTION).setPackage(c.getPackageName()))
+        currentStatus = initial
+        return initial
     }
 
-    @JvmStatic
-    fun setPeer(c: Context, address: String?) {
-        val preferences = prefs(c)!!
-        val nextPeer = address.orEmpty()
-        if (preferences.getString("peer", "") == nextPeer && !preferences.contains("peer_allowed"))
-            return
-        preferences.edit().putString("peer", nextPeer).remove("peer_allowed").apply()
-        c.sendBroadcast(Intent(State.ACTION).setPackage(c.getPackageName()))
+    internal fun setBackend(context: Context, status: BackendStatus) {
+        if (status.code == "ERROR_ROOT" || status.code == "ERROR_AUTO_ROOT") rootAvailable = false
+        val previous = backend(context)
+        if (previous == status) return
+        currentStatus = status
+        if (isTransient(status.code)) {
+            // 処理途中で終了しても前の接続先や一時状態を復元しない。
+            if (!isTransient(previous.code) && previous.code != "STOPPED") {
+                prefs(context).edit().remove("state").remove("detail").remove("peer")
+                    .remove("peer_allowed").apply()
+            }
+        } else {
+            prefs(context).edit()
+                .putString("state", status.code)
+                .putString("detail", status.detail.take(1000))
+                .putString("peer", if (status.code == "LISTENING") status.peer else "")
+                .remove("peer_allowed").apply()
+        }
+        notifyChange(context)
     }
 
-    @JvmStatic
-    fun setNetworkCheck(context: Context, detail: String) {
-        val values = detail.split("\t".toRegex()).toTypedArray()
-        if (
-            values.size < 2 ||
-                !values[1].matches("[0-9]{1,5}".toRegex()) ||
-                !java.util.Set.of<String?>(
-                        "READY",
-                        "OTHER_USER",
-                        "MULTIPLE",
-                        "INSPECTION_ERROR",
-                        "UNAVAILABLE",
-                    )
-                    .contains(values[0])
+    internal fun confirmRoot(context: Context) {
+        if (!rootAvailable) {
+            rootAvailable = true
+            notifyChange(context)
+        }
+    }
+
+    private fun session(context: Context) = currentBoot ?: bootCount(context).also { currentBoot = it }
+
+    internal fun networkResult(context: Context, selected: Int): String? {
+        val saved = prefs(context)
+        val check = NetworkCheck(
+            saved.getString("network_state", null) ?: return null,
+            saved.getInt("network_user", -1),
+            saved.getInt("network_boot", -1),
+            saved.getLong("network_time", 0L),
         )
-            return
-        State.prefs(context)!!.edit()
-            .putString("network_state", values[0])
-            .putInt("network_user", values[1].toInt())
-            .putLong("network_time", SystemClock.elapsedRealtime())
-            .apply()
-        context.sendBroadcast(Intent(State.ACTION).setPackage(context.getPackageName()))
+        return check.validResult(selected, session(context), SystemClock.elapsedRealtime())
     }
 
-    fun setDiagnosticState(context: Context, state: String) {
-        prefs(context)!!.edit().putString("diagnostic_state", state)
+    private val networkResults = setOf("READY", "OTHER_USER", "MULTIPLE", "INSPECTION_ERROR", "UNAVAILABLE")
+
+    internal fun setNetworkCheck(context: Context, detail: String) {
+        val values = detail.split('\t', limit = 3)
+        val user = values.getOrNull(1)?.toIntOrNull() ?: return
+        if (user !in 0..21474 || values.first() !in networkResults) return
+        prefs(context).edit()
+            .putString("network_state", values.first())
+            .putInt("network_user", user)
+            .putInt("network_boot", session(context))
+            .putLong("network_time", SystemClock.elapsedRealtime()).apply()
+        notifyChange(context)
+    }
+
+    internal fun setDiagnosticFailure(context: Context, error: String) {
+        require(!isTransient(error))
+        prefs(context).edit().putString("diagnostic_state", error)
             .remove("diagnostic_hash_adbd").remove("diagnostic_hash_auth")
             .remove("diagnostic_profile").remove("diagnostic_adbd_version").apply()
-        context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
+        notifyChange(context)
     }
 
     private val compatibilityWarnings = setOf("ABI_MISMATCH", "PROBE_OK", "PROBE_TIMEOUT", "PROBE_FAILED")
     private val daemonCheckResults =
         compatibilityWarnings + setOf("VERIFIED", "TRY_START", "ABI_AUDITED", "READ_FAILED")
+
+    internal fun isBusy(code: String) = isTransient(code) || code == "RETRYING"
 
     internal fun isBackendActive(state: String?): Boolean =
         state == "LISTENING" || state == "RETRYING" || state?.startsWith("WAITING_") == true
@@ -117,15 +190,14 @@ object State {
         )
     }
 
-    fun setDaemonCheck(context: Context, detail: String) {
-        val check = parseDaemonCheck(detail) ?: return
-        prefs(context)!!.edit().putString("diagnostic_state", check.result)
+    internal fun setDaemonCheck(context: Context, check: DaemonCheck) {
+        prefs(context).edit().putString("diagnostic_state", check.result)
             .putString("diagnostic_hash_adbd", check.adbdHash)
             .putString("diagnostic_hash_auth", check.authHash)
             .putString("diagnostic_profile", check.profile)
             .putString("diagnostic_adbd_version", check.version)
             .apply()
-        context.sendBroadcast(Intent(ACTION).setPackage(context.packageName))
+        notifyChange(context)
     }
 
     @JvmStatic
@@ -142,6 +214,8 @@ object State {
             "WAITING_NETWORK_RECOVERY" -> R.string.state_network_recovery
             "RETRYING" -> R.string.state_retrying
             "ERROR_ROOT" -> R.string.state_root
+            "ERROR_STORAGE" -> R.string.state_storage
+            "ERROR_PIPE", "ERROR_FORK", "ERROR_PROCESS" -> R.string.state_process
             "ERROR_COMPAT" -> R.string.state_compat
             "ERROR_ISOLATION" -> R.string.state_isolation
             "ERROR_BIND" -> R.string.state_bind

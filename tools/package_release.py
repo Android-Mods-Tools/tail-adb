@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package only a signed, verified release variant; signing properties remain outside Git."""
+"""署名と構成を検証した配布版を作成する。署名設定は Git の外で管理する。"""
 import argparse
 import hashlib
 import json
@@ -18,10 +18,26 @@ def run(*args, capture=False, env=None):
     )
 
 
+def verify_native_libraries(apk):
+    with zipfile.ZipFile(apk) as archive:
+        names = set(archive.namelist())
+    for name in names:
+        if name.startswith("lib/") and name != "lib/" and not name.startswith("lib/arm64-v8a/"):
+            raise RuntimeError(f"Unexpected release ABI: {name}")
+    for library in ("exec", "policy", "su"):
+        path = f"lib/arm64-v8a/libtailadb_{library}.so"
+        if path not in names:
+            raise RuntimeError(f"Missing release native backend: {path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-ref", default="HEAD")
+    parser.add_argument("--verify-native-only", type=Path, metavar="APK")
     args = parser.parse_args()
+    if args.verify_native_only:
+        verify_native_libraries(args.verify_native_only)
+        return
     run("git", "diff", "--exit-code", args.source_ref, "--", ".")
     if run("git", "ls-files", "--others", "--exclude-standard", capture=True).stdout:
         raise RuntimeError("Commit release sources and companion before packaging")
@@ -65,12 +81,7 @@ def main():
     ).stdout
     if SIGNER not in signature:
         raise RuntimeError("Distribution signer mismatch")
-    with zipfile.ZipFile(apk) as archive:
-        names = set(archive.namelist())
-        for abi in ["arm64-v8a", "x86_64"]:
-            for library in ["exec", "policy", "su"]:
-                if f"lib/{abi}/libtailadb_{library}.so" not in names:
-                    raise RuntimeError("Missing release native backend")
+    verify_native_libraries(apk)
     dist = ROOT / "artifacts/release"
     dist.mkdir(parents=True, exist_ok=True)
     target = dist / f"TailAdb-{version}-release.apk"

@@ -60,13 +60,13 @@
   <string name="authorized_hosts">許可済みホスト</string>
   <string name="auth_require_paired_key">Androidで許可したADB鍵も要求する</string>
   <string name="auth_require_paired_key_explanation">Tailscale接続元の許可に加え、Androidに登録済みのADB鍵を要求します。変更は待受の停止中のみ可能です。</string>
-  <string name="android_pairing_settings">Androidの設定を開く</string>
-  <string name="android_pairing_explanation">開発者向けオプションの「ワイヤレスデバッグ」でペア設定コードやQRコードを使えます。オプションが隠れている場合は端末情報でビルド番号を7回タップします。標準の接続はAndroidが管理します。</string>
+  <string name="android_pairing_settings">開発者向けオプションを開く</string>
+  <string name="android_pairing_explanation">開発者向けオプションの「ワイヤレスデバッグ」でペア設定コードやQRコードを使えます。この接続はAndroidが管理します。</string>
   <string name="authorized_hosts_explanation">保存したTailscale IPごとに権限を管理します。shellをオフにするとrootも失効し、rootをオンにするとshellも有効になります。</string>
   <string name="no_authorized_hosts">許可済みホストはありません</string>
   <string name="root_host_explanation">接続直後は必ずAndroidのshellユーザーです。suは、ここで明示的に許可した接続中のTailscale IPからだけ利用できます。許可の変更時は、このアプリ専用のADB待受を起動し直します。</string>
   <string name="auto_start">自動起動</string>
-  <string name="auto_start_explanation">Androidの通常起動とソフトリブートの完了後にTail ADBを開始します。rootが利用できない場合は安全に停止してエラーを表示し、バックグラウンドで繰り返し要求しません。</string>
+  <string name="auto_start_explanation">Androidの起動完了後に一度だけTail ADBを開始します。rootを利用できない場合は権限を許可してから手動で開始してください。</string>
   <string name="tailscale_user">使用するTailscale VPN</string>
   <string name="choose_tailscale_user">Androidユーザーを選択</string>
   <string name="tailscale_user_explanation">初期値は現在のAndroidユーザーです。仕事用プロファイルなど別ユーザーでTailscaleを使う場合はそのユーザーを選びます。</string>
@@ -105,4 +105,9 @@
   <string name="root_checking">root権限を確認しています</string>
   <string name="technical">詳細</string>
   <string name="version">バージョン %1$s</string>
+  <string name="host_limit">許可できるホストは%1$d件までです。追加するには、登録済みのホストを削除してください。</string>
+  <string name="developer_options_guide">開発者向けオプションが表示されない場合は、端末情報でビルド番号を7回タップしてください。</string>
+  <string name="about_phone">端末情報を開く</string>
+  <string name="state_process">ADBの監視プロセスを起動できないか、応答がありません</string>
+  <string name="state_storage">ADBの管理ファイルを準備できませんでした</string>
 </resources>

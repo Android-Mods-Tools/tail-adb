@@ -1,4 +1,4 @@
-"""Companion recovery policy and real bounded TCP protocol tests; no Android/root operations."""
+"""端末操作なしで復旧処理と TCP 通信を検証する。"""
 
 import argparse
 import importlib.util
@@ -39,6 +39,42 @@ class Server:
 
 
 class WatchTest(unittest.TestCase):
+    def test_local_failures_are_not_reported_as_phone_outages(self):
+        server = Server([])
+        with patch.object(watch, "phone_health", return_value=("READY", 1)):
+            for error in (OSError("port busy"), FileNotFoundError("adb"), TimeoutError("startup")):
+                with self.subTest(error=error), patch.object(server, "start", side_effect=error):
+                    result = watch.check_connection("100.64.0.10", 5556, server, watch.Recovery())
+                    self.assertEqual(result, f"LOCAL_ADB_ERROR: {error}")
+            with patch.object(server, "probe", side_effect=ValueError("invalid local response")):
+                result = watch.check_connection("100.64.0.10", 5556, server, watch.Recovery())
+                self.assertIn("LOCAL_ADB_ERROR", result)
+
+    def test_port_reservation_and_adb_launch_are_local_failures(self):
+        server = watch.OwnedServer("adb", "100.64.0.10:5555")
+        with (
+            patch.object(watch, "phone_health", return_value=("READY", 1)),
+            patch.object(watch.socket, "socket") as socket_factory,
+            patch.object(watch.subprocess, "Popen", side_effect=FileNotFoundError("adb")) as launch,
+        ):
+            local = socket_factory.return_value.__enter__.return_value
+            local.bind.side_effect = OSError("port busy")
+            result = watch.check_connection("100.64.0.10", 5556, server, watch.Recovery())
+            self.assertEqual(result, "LOCAL_ADB_ERROR: port busy")
+            launch.assert_not_called()
+            local.bind.side_effect = None
+            local.getsockname.return_value = ("127.0.0.1", 5038)
+            result = watch.check_connection("100.64.0.10", 5556, server, watch.Recovery())
+            self.assertEqual(result, "LOCAL_ADB_ERROR: adb")
+            launch.assert_called_once()
+
+    def test_phone_error_skips_local_server(self):
+        server = Server([])
+        with patch.object(watch, "phone_health", side_effect=TimeoutError()):
+            result = watch.check_connection("100.64.0.10", 5556, server, watch.Recovery())
+        self.assertEqual(result, "WAITING_FOR_PHONE")
+        self.assertEqual(server.actions, [])
+
     def test_endpoint_rejects_lan_shell_and_invalid_ports(self):
         for endpoint in ["127.0.0.1:5555", "192.168.1.2:5555", "100.64.0.10:1", "x;whoami:5555"]:
             with self.assertRaises(argparse.ArgumentTypeError):

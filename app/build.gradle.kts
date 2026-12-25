@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.tailadb"
         minSdk = 30
         targetSdk = 37
-        versionCode = 38
-        versionName = "0.2.36"
+        versionCode = 39
+        versionName = "0.2.37"
         ndk {
             // 64bit arm64-v8a 実機専用のため x86_64 バイナリを除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -105,6 +105,7 @@ val compileNative =
     tasks.register<Exec>("compileTailAdbNative") {
         inputs.dir(rootProject.file("native"))
         inputs.file(rootProject.file("tools/build-native.sh"))
+        inputs.property("nativeAbis", providers.environmentVariable("TAILADB_ABIS").orElse("arm64-v8a"))
         outputs.dir(nativeOutput)
         workingDir = rootProject.projectDir
         doFirst {
@@ -119,19 +120,21 @@ val compileNative =
 
 tasks.named("preBuild").configure { dependsOn(compileNative) }
 
+val runtimeComponentsFile = layout.buildDirectory.file("runtime-components.txt")
 val exportRuntimeComponents =
     tasks.register("exportRuntimeComponents") {
+        val coordinates = providers.provider {
+            configurations.getByName("releaseRuntimeClasspath")
+                .resolvedConfiguration.resolvedArtifacts
+                .map { it.moduleVersion.id.toString() }
+                .distinct().sorted()
+        }
+        inputs.property("coordinates", coordinates)
+        outputs.file(runtimeComponentsFile)
         doLast {
-            val items =
-                configurations
-                    .getByName("releaseRuntimeClasspath")
-                    .resolvedConfiguration
-                    .resolvedArtifacts
-                    .map { it.moduleVersion.id.toString() }
-                    .toSortedSet()
-            val out = layout.buildDirectory.file("runtime-components.txt").get().asFile
+            val out = runtimeComponentsFile.get().asFile
             out.parentFile.mkdirs()
-            out.writeText(items.joinToString("\n") + "\n")
+            out.writeText(coordinates.get().joinToString("\n") + "\n")
         }
     }
 val licenseOutput = layout.buildDirectory.dir("generated/licenseAssets")
@@ -143,7 +146,7 @@ val generateLicenses =
         dependsOn(exportRuntimeComponents)
         inputs.dir(rootProject.file("third_party"))
         inputs.file(rootProject.file("LICENSE"))
-        inputs.file(layout.buildDirectory.file("runtime-components.txt"))
+        inputs.file(runtimeComponentsFile)
         outputs.dir(licenseOutput)
         doLast {
             val rows =
@@ -153,8 +156,7 @@ val generateLicenses =
                     .filter { it.isNotBlank() && !it.startsWith("#") }
                     .map { it.split('\t') }
             val actual =
-                layout.buildDirectory
-                    .file("runtime-components.txt")
+                runtimeComponentsFile
                     .get()
                     .asFile
                     .readLines()

@@ -1,6 +1,7 @@
 package net.ryuya_dev.tailadb
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
@@ -55,7 +56,44 @@ class StatusRefreshLoopTest {
             release.countDown()
             loop.close()
         }
-        loop.changed() // No new work or rejected task after the activity stops.
+        loop.changed() // 画面を離れた後は処理の追加も拒否例外も発生しない。
         assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun onlyTheCurrentRevisionMaySaveOrRenderEvenAfterDispatch() {
+        val deliveries = LinkedBlockingQueue<() -> Unit>()
+        val reads = AtomicInteger()
+        val saved = mutableListOf<Int>()
+        val rendered = mutableListOf<Int>()
+        val loop = StatusRefreshLoop(
+            snapshot = { saved.lastOrNull() },
+            refresh = { reads.incrementAndGet() },
+            dispatch = { deliveries.add(it) },
+            commit = {
+                saved.add(it)
+                rendered.add(it)
+            },
+            quickDelayMs = 1,
+            baseDelayMs = 60000,
+        )
+        try {
+            loop.changed()
+            val stale = requireNotNull(deliveries.poll(3, TimeUnit.SECONDS))
+            loop.changed()
+            val current = requireNotNull(deliveries.poll(3, TimeUnit.SECONDS))
+            current()
+            stale()
+            assertEquals(listOf(2), saved)
+            assertEquals(listOf(2), rendered)
+            loop.changed()
+            val stopped = requireNotNull(deliveries.poll(3, TimeUnit.SECONDS))
+            loop.close()
+            stopped()
+            assertEquals(listOf(2), saved)
+            assertEquals(listOf(2), rendered)
+        } finally {
+            loop.close()
+        }
     }
 }
