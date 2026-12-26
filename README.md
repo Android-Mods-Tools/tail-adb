@@ -4,7 +4,7 @@
 
 Tail ADB は、root 化した Android 端末に **Tailscale 経由でのみ接続できる独立した ADB 待受**を作ります。Wi-Fi とモバイルデータのどちらでも使え、Android の「ワイヤレスデバッグ」はオフのままで構いません。
 
-Tail ADB は選択した Android ユーザーの Tailscale VPN を確認し、待受をそのインターフェースと端末の Tailscale IPv4 アドレスに固定します。LAN には公開せず、Android 標準や他のアプリの ADB 待受も変更しません。
+Tail ADB は選択した Android ユーザーの Tailscale VPN を確認し、専用の待受をそのインターフェースと端末の Tailscale IPv4 アドレスに固定します。この待受は LAN に公開されません。
 
 ## 対応環境
 
@@ -23,7 +23,7 @@ Xposed、LSPosed、Vector のスコープ設定は不要です。ブートロー
 すでに PC から ADB 接続できる場合は、次のコマンドでもインストール・更新できます。
 
 ```sh
-adb install -r TailAdb-0.2.35-release.apk
+adb install -r TailAdb-0.2.38-release.apk
 ```
 
 初回起動時に Tail ADB が root 権限を自動で要求します。拒否した場合は、エラー表示をタップすると「詳細」に許可手順が表示されます。root 管理アプリで Tail ADB を許可し、アプリに戻って「ADBを開始」を押してください。
@@ -64,6 +64,22 @@ ADB shell 内のネットワーク操作は、通常のアプリの通信から�
 初期設定では接続元の Tailscale IP で許可を判定します。Android に登録済みの ADB 鍵も必須にするには、待受を停止して「設定」→「Androidで許可したADB鍵も要求する」をオンにします。
 
 コードや QR コードでペア設定するには、「診断」→「開発者向けオプションを開く」から「ワイヤレスデバッグ」を選びます。開発者向けオプションが表示されない場合は、「端末情報を開く」からビルド番号を 7 回タップしてください。標準の接続と権限は Android が独立して管理します。
+
+## Android のワイヤレスデバッグ
+
+初期設定では、電池消費を抑えるため、Tail ADB が待受を開始・再開したときに Android のワイヤレスデバッグを一度だけオフにします。**標準の Wi-Fi 経由の ADB 接続は切断されます。** 併用する場合は、待受を開始する前に「設定」で自動無効化をオフにしてください。動作中にこの設定を変更すると待受が再起動します。旧版から更新した場合は、既存の待受を一度停止して再開してください。
+
+「接続」→「ワイヤレスデバッグ」で状態を確認し、オン・オフを切り替えられます。手動でオンにした設定は同じ待受中は維持され、Tailscale の再接続で待受が復帰したときや Tail ADB の再起動時に再び自動無効化されます。停止や切断で自動的にオンに戻ることはありません。
+
+PC からは Tail ADB 接続済みで **root 昇格を許可したホスト**で、次のうち必要なコマンドを実行します。Python 3.10 以降と同梱の `tailadb_watch.py` を使い、接続先はアプリに表示された値に置き換えてください。
+
+```sh
+python3 tailadb_watch.py --device 100.64.0.10:5555 --wireless-adb-status
+python3 tailadb_watch.py --device 100.64.0.10:5555 --enable-wireless-adb
+python3 tailadb_watch.py --device 100.64.0.10:5555 --disable-wireless-adb
+```
+
+自動復旧用の専用 ADB サーバーを使用中は `--server-port <表示されたポート>` を追加します。コマンドは認証済みの ADB 接続で実行され、`adb_wifi_enabled` の現在値と、取得できた場合は Android の TLS 待受ポートを表示します。有効化には端末で Wi-Fi ネットワークの許可が必要な場合があります。
 
 ## 互換性の確認と診断
 

@@ -4,7 +4,7 @@
 
 Tail ADB creates **an independent ADB listener reachable only over Tailscale** on a rooted Android device. It works over Wi-Fi or mobile data with Android’s **Wireless debugging** turned off.
 
-Tail ADB verifies the selected Android user’s Tailscale VPN and binds the listener to that interface and the device’s Tailscale IPv4 address. It keeps the listener off the LAN and leaves Android’s own ADB listener and those of other apps unchanged.
+Tail ADB verifies the selected Android user’s Tailscale VPN and binds its listener to that interface and the device’s Tailscale IPv4 address. This keeps the listener off the LAN.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not unlock the 
 If you already have an ADB connection from your PC, you can also use the command below to install or update the app.
 
 ```sh
-adb install -r TailAdb-0.2.35-release.apk
+adb install -r TailAdb-0.2.38-release.apk
 ```
 
 Tail ADB requests root access automatically on first launch. If you deny the request, tap the error to see instructions under **Details**. Grant Tail ADB root access in your root manager, return to the app, and tap **Start ADB**.
@@ -64,6 +64,22 @@ Review and change permissions for each source Tailscale IP under **Settings → 
 By default, Tail ADB checks host approval by source Tailscale IP. To also require an ADB key already registered with Android, stop the listener and enable **Settings → Also require an Android-approved ADB key**.
 
 To pair using a code or QR code, go to **Diagnostics → Open Android settings** and select **Wireless debugging** in Developer options. Android manages the stock connection and its permissions separately.
+
+## Android wireless debugging
+
+To save battery, Tail ADB turns off Android wireless debugging once when its listener starts or resumes. **This disconnects Android’s built-in Wi-Fi ADB sessions.** To keep both running, turn off automatic disabling in **Settings** before starting Tail ADB. Changing this preference restarts an active listener. After updating from an earlier version, stop and start the existing listener once.
+
+Use **Connection → Wireless debugging** to check the setting or turn it on or off. If you turn it on manually, Tail ADB leaves it on during the same listening session. With automatic disabling enabled, the next listener restart or recovery after a Tailscale disconnection turns it off again. Stopping or disconnecting Tail ADB never turns it back on.
+
+From a PC already connected to Tail ADB with **root elevation allowed**, run one of the following commands with Python 3.10 or later. Replace the example endpoint with the one shown in the app.
+
+```sh
+python3 tailadb_watch.py --device 100.64.0.10:5555 --wireless-adb-status
+python3 tailadb_watch.py --device 100.64.0.10:5555 --enable-wireless-adb
+python3 tailadb_watch.py --device 100.64.0.10:5555 --disable-wireless-adb
+```
+
+If you use the dedicated recovery server, add `--server-port <displayed-port>`. Each request runs over the authenticated ADB connection and reports the current `adb_wifi_enabled` value and the Android TLS port when available. Android may ask you to approve the Wi-Fi network on the device.
 
 ## Compatibility checks and diagnostics
 

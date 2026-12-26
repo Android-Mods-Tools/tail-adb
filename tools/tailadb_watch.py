@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""ループバック専用の独立した ADB サーバーで Tail ADB 接続を復旧する。"""
+"""Tail ADB の接続を復旧するか、接続済みの端末でワイヤレスデバッグを操作する。"""
 
 import argparse
 import ipaddress
 import logging
 import os
+import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 
@@ -236,15 +238,96 @@ def check_connection(address, health_port, server, recovery):
         return f"LOCAL_ADB_ERROR: {error}"
 
 
+WIRELESS_VALUES = {"ENABLED": "1", "DISABLED": "0"}
+WIRELESS_REQUESTS = {"on": "ENABLED", "off": "DISABLED", "status": None}
+
+
+def wireless_adb(adb, device, operation, server_port=None):
+    # 監視用サーバーを新しく作らず、指定された接続だけを使う。
+    command = [adb]
+    if server_port is not None:
+        command.extend(["-P", str(server_port)])
+    command.extend(["-s", device, "shell"])
+
+    def shell(*arguments, timeout=4):
+        return subprocess.run(
+            [*command, *arguments], stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, errors="replace", timeout=timeout,
+        )
+
+    expected = WIRELESS_REQUESTS[operation]
+    # 非公開サービスの起動制限に依存せず、許可済みの Tail ADB の su で同期実行する。
+    # APK の更新で変わるディレクトリは端末側のパッケージマネージャーから得る。
+    query = (
+        'path=$(/system/bin/timeout 3 /system/bin/pm path net.ryuya_dev.tailadb) || exit 1; '
+        'case "$path" in package:/*/base.apk*) ;; *) exit 1 ;; esac; '
+        'apk=${path#package:}; '
+        'exec "${apk%%/base.apk*}/lib/arm64/libtailadb_exec.so" --wireless-adb ' + operation
+    )
+    result = shell("/data/local/tmp/net.ryuya_dev.tailadb/su", "-c", shlex.quote(query), timeout=10)
+    fields = result.stdout.removesuffix("\n").split("\t")
+    if (len(fields) != 3 or fields[:2] != ["TAILADB", "WIRELESS_ADB"]
+            or fields[2] not in (*WIRELESS_VALUES, "UNKNOWN", "ERROR")):
+        raise ValueError("No valid Tail ADB response. Check the connection, app version and root access.")
+    state = fields[2]
+
+    port = None
+    if result.returncode == 0 and state == "ENABLED":
+        # Android の TLS 待受は設定変更より遅れて起動することがある。
+        for attempt in range(5 if operation == "on" else 1):
+            if attempt:
+                time.sleep(0.4)
+            try:
+                prop = shell("/system/bin/timeout", "1", "/system/bin/getprop", "service.adb.tls.port", timeout=2)
+            except subprocess.TimeoutExpired:
+                break
+            value = prop.stdout.removesuffix("\n")
+            if prop.returncode != 0:
+                break
+            if value.isascii() and value.isdecimal() and len(value) <= 5 and 1 <= int(value) <= 65535:
+                port = int(value)
+                break
+
+    # Android がネットワーク未承認などで直後にオフへ戻した場合も、実際の値を表示する。
+    current = shell("/system/bin/timeout", "2", "/system/bin/settings", "get", "global", "adb_wifi_enabled")
+    value = current.stdout.removesuffix("\n")
+    if current.returncode != 0 or value not in ("0", "1"):
+        value = "UNKNOWN"
+    success = (
+        result.returncode == 0 and state in WIRELESS_VALUES and WIRELESS_VALUES[state] == value
+        and (expected is None or state == expected)
+    )
+    label = state if success else "UNKNOWN" if state == "UNKNOWN" else "ERROR"
+    port_info = f" service.adb.tls.port={port}" if success and port else ""
+    print(f"{label} adb_wifi_enabled={value}{port_info}")
+    return 0 if success else 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", required=True, type=endpoint)
     parser.add_argument("--adb", default=shutil.which("adb"))
-    parser.add_argument("--once", action="store_true", help="Check once and exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="Check once and exit")
+    mode.add_argument("--enable-wireless-adb", dest="wireless", action="store_const", const="on",
+                      help="Enable Android wireless debugging on the connected device")
+    mode.add_argument("--disable-wireless-adb", dest="wireless", action="store_const", const="off",
+                      help="Disable Android wireless debugging on the connected device")
+    mode.add_argument("--wireless-adb-status", dest="wireless", action="store_const", const="status",
+                      help="Check Android wireless debugging on the connected device")
+    parser.add_argument("--server-port", type=int, help="Existing ADB server port for wireless debugging requests")
     args = parser.parse_args()
     if not args.adb:
         parser.error("Install Android Platform Tools or pass --adb /path/to/adb")
     address, port = args.device
+    if args.server_port is not None and (not args.wireless or not 1 <= args.server_port <= 65535):
+        parser.error("--server-port requires a wireless debugging request and a port from 1 to 65535")
+    if args.wireless:
+        try:
+            return wireless_adb(args.adb, f"{address}:{port}", args.wireless, args.server_port)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Wireless ADB request failed: {error}", file=sys.stderr)
+            return 2
     health_port = 65534 if port == 65535 else port + 1
     server = OwnedServer(args.adb, f"{address}:{port}")
     recovery = Recovery()

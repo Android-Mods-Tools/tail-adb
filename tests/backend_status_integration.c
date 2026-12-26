@@ -33,7 +33,7 @@ static void read_status(char *out, size_t size) {
   close(channel[0]);
 }
 
-static void start_fails(bool daemonize, int expected, const char *message) {
+static void check_start(char *start, char *auth, char *wifi, int expected, const char *message) {
   int output[2];
   assert(!pipe(output));
   fflush(stdout);
@@ -43,11 +43,20 @@ static void start_fails(bool daemonize, int expected, const char *message) {
     close(output[0]);
     assert(dup2(output[1], STDOUT_FILENO) >= 0);
     close(output[1]);
-    char *args[] = {"tailadb-test", "--start", "/unused/policy", "/unused/su",
-                    (char *)test_directory, "5555", "0", "", "", NULL};
-    if (!daemonize)
-      args[1] = args[0];
-    _exit(daemonize ? supervisor_main(9, args) : supervisor_main(8, args + 1));
+    char *args[] = {"tailadb-test",
+                    start ? start : "tailadb-test",
+                    "/unused/policy",
+                    "/unused/su",
+                    (char *)test_directory,
+                    "5555",
+                    "0",
+                    "",
+                    "",
+                    auth,
+                    wifi,
+                    NULL};
+    int argc = 9 + (auth != NULL) + (wifi != NULL);
+    _exit(start ? supervisor_main(argc, args) : supervisor_main(argc - 1, args + 1));
   }
   close(output[1]);
   int status;
@@ -121,12 +130,19 @@ int main(void) {
   char lockpath[PATH_MAX];
   snprintf(lockpath, sizeof(lockpath), "%s/lock", test_directory);
   assert(!mkdir(lockpath, 0700));
-  start_fails(true, 3, "TAILADB\tERROR_STORAGE\t\n");
+  // 引数が正しいときだけ、用意したロック取得失敗まで進む。
+  check_start("--start", NULL, NULL, 3, "TAILADB\tERROR_STORAGE\t\n");
+  check_start("--start", "paired-key", NULL, 3, "TAILADB\tERROR_STORAGE\t\n");
+  check_start("--start", "host", "keep-wifi-adb", 3, "TAILADB\tERROR_STORAGE\t\n");
+  check_start("--start-force-compat", "paired-key", "auto-disable-wifi-adb", 3,
+              "TAILADB\tERROR_STORAGE\t\n");
+  check_start("--start", "invalid", "keep-wifi-adb", 2, "TAILADB\tERROR_ARGUMENT\t\n");
+  check_start("--start", "host", "invalid", 2, "TAILADB\tERROR_ARGUMENT\t\n");
   assert(!rmdir(lockpath));
   test_recovered_state();
 
   // ロック取得後の互換性エラーは終了後も状態ファイルに残す。
-  start_fails(false, 1, "TAILADB\tSTARTING\t\nTAILADB\tERROR_COMPAT\tREAD_FAILED\n");
+  check_start(NULL, NULL, NULL, 1, "TAILADB\tSTARTING\t\nTAILADB\tERROR_COMPAT\tREAD_FAILED\n");
   read_status(output, sizeof(output));
   assert(!strcmp(output, "TAILADB\tERROR_COMPAT\tREAD_FAILED\n"));
 
@@ -169,8 +185,8 @@ int main(void) {
   record("status", "TAILADB\tLISTENING\t100.64.0.10:5555\n");
 
   // 二重起動で稼働中の状態や接続元を上書きしない。
-  start_fails(false, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
-  start_fails(true, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
+  check_start(NULL, NULL, NULL, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
+  check_start("--start", NULL, NULL, 3, "TAILADB\tERROR_ALREADY_RUNNING\t\n");
   read_status(output, sizeof(output));
   assert(strstr(output, "TAILADB\tLISTENING\t"));
   assert(strstr(output, "TAILADB\tPEER\t"));

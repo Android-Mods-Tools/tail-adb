@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run portable compatibility tests with memory/undefined-behavior checks."""
+"""メモリと未定義動作を検査しながら移植可能な互換性テストを実行する。"""
 
 import os
 from pathlib import Path
@@ -18,6 +18,7 @@ def main():
             "status_record",
             "network_recovery",
             "bounded_command",
+            "wireless_adb",
             "session_wait",
             "transport_watchdog",
             "package_uids",

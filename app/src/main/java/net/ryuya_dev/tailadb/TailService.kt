@@ -23,12 +23,14 @@ internal data class NativeResult(
     val backend: BackendStatus? = null,
     val network: String? = null,
     val diagnostic: State.DaemonCheck? = null,
+    val wirelessAdb: WirelessAdbState? = null,
 ) {
-    val failed get() = backend?.code?.startsWith("ERROR_") == true
+    val failed get() = backend?.code?.startsWith("ERROR_") == true || wirelessAdb == WirelessAdbState.ERROR
 
     fun completed(exitCode: Int): NativeResult {
         // su が拒否したときも、監視プロセス自身が報告したエラーは保持する。
-        if (failed) return this
+        if (backend?.code?.startsWith("ERROR_") == true) return copy(wirelessAdb = null)
+        if (wirelessAdb != null) return if (exitCode == 0) this else copy(wirelessAdb = WirelessAdbState.ERROR)
         if (exitCode != 0 || (backend == null && network == null && diagnostic == null))
             return error("ERROR_ROOT")
         return this
@@ -42,6 +44,7 @@ internal data class NativeResult(
             var status: BackendStatus? = null
             var network: String? = null
             var diagnostic: State.DaemonCheck? = null
+            var wirelessAdb: WirelessAdbState? = null
             for (line in lines) {
                 if (!line.startsWith("TAILADB\t")) continue
                 val fields = line.split('\t', limit = 3)
@@ -51,6 +54,7 @@ internal data class NativeResult(
                 when (code) {
                     "NETWORK_CHECK" -> network = detail
                     "DAEMON_CHECK" -> diagnostic = State.parseDaemonCheck(detail)
+                    "WIRELESS_ADB" -> wirelessAdb = WirelessAdbState.parse(detail)
                     "PEER", "PEER_CLOSED" -> if (status?.code == "LISTENING") {
                         val peer = if (code == "PEER") detail.substringBefore('\t') else ""
                         status = status.copy(peer = peer)
@@ -60,7 +64,7 @@ internal data class NativeResult(
                     }
                 }
             }
-            return NativeResult(status, network, diagnostic)
+            return NativeResult(status, network, diagnostic, wirelessAdb)
         }
 
         fun error(code: String, detail: String = "") = NativeResult(BackendStatus(code, detail))
@@ -71,15 +75,7 @@ internal data class StatusPoll(val revision: Long, val result: NativeResult)
 
 class TailService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val command = when (intent?.action) {
-            "STOP" -> Command.STOP
-            ACTION_RESTART -> Command.RESTART
-            ACTION_FORCE_START -> Command.FORCE_START
-            ACTION_APPLY_ACCESS -> Command.APPLY_ACCESS
-            "VERIFY_NETWORK" -> Command.VERIFY_NETWORK
-            "DIAGNOSE" -> Command.DIAGNOSE
-            else -> Command.START
-        }
+        val command = Command.fromAction(intent?.action)
         val context = applicationContext
         if (command == Command.STOP) BootReceiver.recordManualStop(context)
         if (!running && command == Command.APPLY_ACCESS && !canApplyAccess(context)) {
@@ -98,6 +94,10 @@ class TailService : Service() {
         const val ACTION_APPLY_ACCESS = "APPLY_ACCESS"
         const val ACTION_RESTART = "RESTART"
         const val ACTION_FORCE_START = "FORCE_START"
+        const val ACTION_ENABLE_WIRELESS_ADB = "ENABLE_WIRELESS_ADB"
+        const val ACTION_DISABLE_WIRELESS_ADB = "DISABLE_WIRELESS_ADB"
+        const val ACTION_CHECK_WIRELESS_ADB = "CHECK_WIRELESS_ADB"
+        const val AUTO_DISABLE_WIRELESS_ADB = "auto_disable_wireless_adb"
         const val ROOT_DIRECTORY = "/data/local/tmp/net.ryuya_dev.tailadb"
         const val REQUIRE_PAIRED_KEY = "require_paired_key"
         private val commands = CommandQueue()
@@ -130,7 +130,8 @@ class TailService : Service() {
             when {
                 command == Command.FORCE_START -> compatOverrideActive = true
                 restart -> compatOverrideActive = compatOverrideActive && canApplyAccess(context)
-                command != Command.VERIFY_NETWORK && command != Command.DIAGNOSE -> compatOverrideActive = false
+                command == Command.START || command == Command.AUTO_START || command == Command.STOP ->
+                    compatOverrideActive = false
             }
             val forceCompat = compatOverrideActive
             val transition = when (command) {
@@ -167,6 +168,7 @@ class TailService : Service() {
         }
 
         private fun executeCommand(context: Context, command: Command, forceCompat: Boolean): NativeResult {
+            if (command.wirelessOperation != null) return runWirelessAdb(context, command)
             val diagnose = command == Command.DIAGNOSE
             if (diagnose || command == Command.VERIFY_NETWORK) {
                 val helper = context.applicationInfo.nativeLibraryDir + "/libtailadb_exec.so"
@@ -205,6 +207,12 @@ class TailService : Service() {
             val status = result.backend
             val denied = status?.code == "ERROR_ROOT"
             if (!denied && status?.code != "ERROR_PROCESS") State.confirmRoot(context)
+            // ワイヤレスデバッグの操作失敗で、独立した待受や接続元の情報を消さない。
+            if (command?.wirelessOperation != null) {
+                State.setWirelessAdb(context, result.wirelessAdb ?: WirelessAdbState.ERROR)
+                return
+            }
+            result.wirelessAdb?.let { State.setWirelessAdb(context, it) }
             result.network?.let { State.setNetworkCheck(context, it) }
             if (command == Command.DIAGNOSE) {
                 if (result.diagnostic != null && !result.failed) State.setDaemonCheck(context, result.diagnostic)
@@ -255,6 +263,8 @@ class TailService : Service() {
                 val rootAllowed = access["allowed_hosts"] as? String ?: ""
                 val authMode =
                     if (settings.getBoolean(REQUIRE_PAIRED_KEY, false)) "paired-key" else "host"
+                val wirelessMode = if (settings.getBoolean(AUTO_DISABLE_WIRELESS_ADB, true))
+                    "auto-disable-wifi-adb" else "keep-wifi-adb"
                 command =
                     ("exec " +
                         TailService.quote(helper.getAbsolutePath()) +
@@ -272,7 +282,7 @@ class TailService : Service() {
                         TailService.quote(shellAllowed) +
                         " " +
                         TailService.quote(rootAllowed) +
-                        " " + authMode)
+                        " " + authMode + " " + wirelessMode)
             }
             val builder = if (stop) ProcessBuilder("su", "-c", command)
                 else ProcessBuilder("su", "--ksu-no-new-privs", "-c", command)
@@ -285,11 +295,23 @@ class TailService : Service() {
             return runRoot(ProcessBuilder("su", "-c", command), timeoutSeconds)
         }
 
-        internal fun poll(context: Context): StatusPoll? {
+        private fun runWirelessAdb(context: Context, command: Command): NativeResult {
+            val helper = context.applicationInfo.nativeLibraryDir + "/libtailadb_exec.so"
+            val operation = requireNotNull(command.wirelessOperation)
+            val query = "exec ${quote(helper)} --wireless-adb $operation"
+            return runRoot(ProcessBuilder("su", "-c", query), 8)
+        }
+
+        internal fun poll(context: Context, checkWirelessAdb: Boolean = false): StatusPoll? {
             val expected = commands.revision
             if (!State.rootAvailable || !commands.acceptsPoll(expected)) return null
             val request = work.submit<StatusPoll?> {
-                if (commands.acceptsPoll(expected)) StatusPoll(expected, fetchStatus(context)) else null
+                if (!commands.acceptsPoll(expected)) return@submit null
+                val status = fetchStatus(context)
+                if (!checkWirelessAdb || status.backend?.code in setOf("ERROR_ROOT", "ERROR_PROCESS") ||
+                    !commands.acceptsPoll(expected)) return@submit StatusPoll(expected, status)
+                val wireless = runWirelessAdb(context, Command.CHECK_WIRELESS_ADB)
+                StatusPoll(expected, status.copy(wirelessAdb = wireless.wirelessAdb ?: WirelessAdbState.UNKNOWN))
             }
             return try {
                 request.get()

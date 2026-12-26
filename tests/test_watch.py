@@ -2,7 +2,9 @@
 
 import argparse
 import importlib.util
+import io
 from pathlib import Path
+import shlex
 import socket
 import sys
 import threading
@@ -36,6 +38,107 @@ class Server:
 
     def pending_auth(self):
         return False
+
+
+class WirelessAdbTest(unittest.TestCase):
+    device = "100.64.0.10:5555"
+
+    @staticmethod
+    def response(text, code=0):
+        return watch.subprocess.CompletedProcess([], code, text + "\n", "")
+
+    def request(self, arguments, responses):
+        with (
+            patch.object(sys, "argv", ["watch", "--adb", "adb", "--device", self.device, *arguments]),
+            patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as errors,
+            patch.object(watch.subprocess, "run", side_effect=responses) as run,
+            patch.object(watch.time, "sleep"),
+            patch.object(watch, "phone_health") as health,
+            patch.object(watch, "OwnedServer") as server,
+        ):
+            code = watch.main()
+            health.assert_not_called()
+            server.assert_not_called()
+        commands = []
+        for call in run.call_args_list:
+            self.assertTrue(0 < call.kwargs["timeout"] <= 10)
+            self.assertFalse(call.kwargs.get("shell"))
+            commands.append(call.args[0])
+        return code, output.getvalue().strip(), errors.getvalue(), commands
+
+    def test_enable_on_existing_server_waits_for_tls_port(self):
+        code, output, errors, commands = self.request(
+            ["--enable-wireless-adb", "--server-port", "5040"],
+            [self.response("TAILADB\tWIRELESS_ADB\tENABLED"), self.response("-1"),
+             self.response("37601"), self.response("1")],
+        )
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(output, "ENABLED adb_wifi_enabled=1 service.adb.tls.port=37601")
+        for command in commands:
+            self.assertEqual(command[:6], ["adb", "-P", "5040", "-s", self.device, "shell"])
+        remote = shlex.split(" ".join(commands[0][6:]))
+        self.assertEqual(remote[:2], ["/data/local/tmp/net.ryuya_dev.tailadb/su", "-c"])
+        self.assertEqual(len(remote), 3)
+        self.assertIn("pm path net.ryuya_dev.tailadb", remote[2])
+        self.assertTrue(remote[2].endswith('libtailadb_exec.so" --wireless-adb on'))
+        self.assertEqual(commands[1][-2:], ["/system/bin/getprop", "service.adb.tls.port"])
+        self.assertEqual(commands[-1][-4:], ["/system/bin/settings", "get", "global", "adb_wifi_enabled"])
+
+    def test_disable_and_status_are_single_requests(self):
+        for flag, operation in (("--disable-wireless-adb", "off"), ("--wireless-adb-status", "status")):
+            code, output, errors, commands = self.request(
+                [flag], [self.response("TAILADB\tWIRELESS_ADB\tDISABLED"), self.response("0")]
+            )
+            self.assertEqual((code, output, errors), (0, "DISABLED adb_wifi_enabled=0", ""))
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(commands[0][:4], ["adb", "-s", self.device, "shell"])
+            self.assertIn("--wireless-adb " + operation, commands[0][-1])
+
+    def test_android_can_revert_a_request_or_report_no_port(self):
+        for value, expected in (("0", 2), ("1", 0)):
+            code, output, _, _ = self.request(
+                ["--enable-wireless-adb"],
+                [self.response("TAILADB\tWIRELESS_ADB\tENABLED"),
+                 *[self.response(port) for port in ("", "0", "65536", "１２３", "12\n34")],
+                 self.response(value)],
+            )
+            self.assertEqual(code, expected)
+            self.assertIn("adb_wifi_enabled=" + value, output)
+            self.assertNotIn("port=", output)
+
+    def test_errors_and_unverified_values_do_not_report_success(self):
+        for state, code, value in (
+            ("ENABLED", 1, "1"), ("DISABLED", 0, "0"), ("UNKNOWN", 0, "null"),
+            ("ERROR", 1, "1"), ("ENABLED", 0, "1\n0"),
+        ):
+            responses = [self.response("TAILADB\tWIRELESS_ADB\t" + state, code)]
+            if state == "ENABLED" and not code:
+                responses.append(self.response("39001"))
+            result, output, _, _ = self.request(
+                ["--enable-wireless-adb"], [*responses, self.response(value)]
+            )
+            self.assertEqual(result, 2)
+            self.assertFalse(output.startswith("ENABLED"))
+            self.assertNotIn("port=", output)
+
+    def test_denial_malformed_response_or_timeout_never_retries_a_write(self):
+        for response in (self.response("su: denied", 1), self.response("ENABLED"),
+                         self.response("TAILADB\tWIRELESS_ADB\tENABLED\nextra"),
+                         watch.subprocess.TimeoutExpired("adb", 10), FileNotFoundError("adb")):
+            code, output, errors, commands = self.request(["--enable-wireless-adb"], [response])
+            self.assertEqual((code, output, len(commands)), (2, "", 1))
+            self.assertIn("request failed", errors)
+
+    def test_mutually_exclusive_options_and_bad_ports(self):
+        with patch.object(watch.subprocess, "run") as run, patch.object(sys, "stderr", io.StringIO()):
+            for arguments in (["--enable-wireless-adb", "--disable-wireless-adb"],
+                              ["--wireless-adb-status", "--server-port", "65536"],
+                              ["--server-port", "5040"]):
+                with patch.object(sys, "argv", ["watch", "--adb", "adb", "--device", self.device, *arguments]):
+                    with self.assertRaises(SystemExit):
+                        watch.main()
+            run.assert_not_called()
 
 
 class WatchTest(unittest.TestCase):

@@ -9,9 +9,12 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.database.ContentObserver
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -31,6 +34,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.graphics.ColorUtils
 import androidx.core.os.LocaleListCompat
 import androidx.core.view.OnApplyWindowInsetsListener
@@ -92,6 +96,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var diagnosticBinary: MaterialTextView
     private lateinit var runDiagnostics: MaterialButton
     private lateinit var requirePairedKey: MaterialSwitch
+    private lateinit var autoDisableWirelessAdb: MaterialSwitch
+    private lateinit var wirelessStatus: MaterialTextView
+    private lateinit var toggleWirelessAdb: MaterialButton
+    private lateinit var checkWirelessAdb: MaterialButton
+    @Volatile private var refreshWirelessAdb = true
+    private var wasListening = false
+    private val wirelessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            refreshWirelessAdb = true
+            statusRefresh?.changed()
+        }
+    }
     private var hero: MaterialCardView? = null
     private var gutter: Int = 0
     private var registered: Boolean = false
@@ -353,6 +369,7 @@ class MainActivity : AppCompatActivity() {
             },
         )
         access.addView(rootToggle, LayoutParams(-1, -2))
+        buildWirelessAdb()
         portLayout = TextInputLayout(this)
         portLayout!!.setHint(getString(R.string.port))
         portLayout!!.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE)
@@ -388,6 +405,28 @@ class MainActivity : AppCompatActivity() {
             button(R.string.force_start, Runnable { confirmForceStart() }, M.materialButtonOutlinedStyle)
         forceStart.visibility = View.GONE
         panel.addView(forceStart, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
+    private fun buildWirelessAdb() {
+        val panel = group(requireNotNull(connection), getString(R.string.wireless_adb))
+        wirelessStatus = text("", 16).apply {
+            typeface = medium()
+            setPadding(0, dp(12), 0, dp(4))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        panel.addView(wirelessStatus)
+        panel.addView(note(getString(R.string.wireless_adb_hint), 13))
+        toggleWirelessAdb = button(R.string.wireless_adb_enable, Runnable {
+            val action = if (State.wirelessAdb == WirelessAdbState.ENABLED)
+                TailService.ACTION_DISABLE_WIRELESS_ADB else TailService.ACTION_ENABLE_WIRELESS_ADB
+            startService(Intent(this, TailService::class.java).setAction(action))
+        })
+        tonal(toggleWirelessAdb)
+        panel.addView(toggleWirelessAdb, action())
+        checkWirelessAdb = button(R.string.wireless_adb_check, Runnable {
+            startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_CHECK_WIRELESS_ADB))
+        }, androidx.appcompat.R.attr.borderlessButtonStyle)
+        panel.addView(checkWirelessAdb, spacedAction())
     }
 
     private fun copyableEndpoint(companion: Boolean): String? =
@@ -451,6 +490,19 @@ class MainActivity : AppCompatActivity() {
         )
         startup.addView(autoStart, LayoutParams(-1, -2))
         startup.addView(note(getString(R.string.auto_start_explanation), 13))
+        startup.addView(divider())
+        autoDisableWirelessAdb = switchRow().apply {
+            setText(R.string.auto_disable_wireless_adb)
+            isChecked = preferences.getBoolean(TailService.AUTO_DISABLE_WIRELESS_ADB, true)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit { putBoolean(TailService.AUTO_DISABLE_WIRELESS_ADB, checked) }
+                if (State.isBackendActive(State.backend(this@MainActivity).code)) {
+                    startService(Intent(this@MainActivity, TailService::class.java).setAction(TailService.ACTION_RESTART))
+                }
+            }
+        }
+        startup.addView(autoDisableWirelessAdb, LayoutParams(-1, -2))
+        startup.addView(note(getString(R.string.auto_disable_wireless_adb_explanation), 13))
         startup.addView(divider())
         requirePairedKey = switchRow().apply {
             setText(R.string.auth_require_paired_key)
@@ -899,6 +951,21 @@ class MainActivity : AppCompatActivity() {
         val active = code == "LISTENING"
         val busy = State.isBusy(code) || TailService.running
         val started = State.isBackendActive(code)
+        if (active && !wasListening) refreshWirelessAdb = true
+        wasListening = active
+        wirelessStatus.setText(when (State.wirelessAdb) {
+            WirelessAdbState.ENABLED -> R.string.wireless_adb_enabled
+            WirelessAdbState.DISABLED -> R.string.wireless_adb_disabled
+            WirelessAdbState.UNKNOWN -> R.string.wireless_adb_unknown
+            WirelessAdbState.ERROR -> R.string.wireless_adb_error
+        })
+        toggleWirelessAdb.setText(
+            if (State.wirelessAdb == WirelessAdbState.ENABLED) R.string.wireless_adb_disable
+            else R.string.wireless_adb_enable,
+        )
+        toggleWirelessAdb.isEnabled = !busy && State.rootAvailable
+        checkWirelessAdb.isEnabled = !busy
+        autoDisableWirelessAdb.isEnabled = !TailService.running && !State.isTransient(code)
         status!!.setText(if (applyingAccess) R.string.state_applying_access else State.label(code))
         badge!!.setText(R.string.technical)
         val icon: Int =
@@ -1016,14 +1083,26 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         registered = true
+        // 表示中だけ変更通知を受け、通常の状態照会では settings を起動しない。
+        refreshWirelessAdb = true
+        try {
+            contentResolver.registerContentObserver(
+                Settings.Global.getUriFor("adb_wifi_enabled"), false, wirelessObserver,
+            )
+        } catch (_: SecurityException) {
+            // 設定の監視が制限された端末でも、画面表示時と手動操作時の照会は続ける。
+        }
         statusRefresh =
             StatusRefreshLoop(
                 snapshot = { State.backend(this) },
-                refresh = { TailService.poll(applicationContext) },
+                refresh = { TailService.poll(applicationContext, refreshWirelessAdb) },
                 dispatch = { update -> runOnUiThread { update() } },
                 commit = { result ->
                     if (registered && !isFinishing && !isDestroyed &&
-                        result != null && TailService.commitPoll(applicationContext, result)) render()
+                        result != null && TailService.commitPoll(applicationContext, result)) {
+                        render()
+                        if (result.result.wirelessAdb != null) refreshWirelessAdb = false
+                    }
                 },
             )
         requestRoot()
@@ -1035,6 +1114,7 @@ class MainActivity : AppCompatActivity() {
         stoppedDuringRootCheck = rootCheckInFlight
         root.removeCallbacks(retryRoot)
         if (registered) {
+            contentResolver.unregisterContentObserver(wirelessObserver)
             unregisterReceiver(receiver)
             registered = false
         }

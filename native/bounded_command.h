@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,8 +28,7 @@ static inline int64_t tailadb_now_ms(void) {
   return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-// Fixed argv only. Binder inspection must not freeze the supervisor or delay stop indefinitely.
-// Output and lifetime are bounded; no shell expansion or inherited standard input is used.
+// 固定の引数で直接実行し、標準入力を切り離して出力量と実行時間を制限する。
 static char *tailadb_capture_prepared(char *const argv[], size_t limit, int timeout_ms,
                                       const volatile sig_atomic_t *cancelled,
                                       bool (*prepare)(void)) {
@@ -98,6 +98,11 @@ static char *tailadb_capture_prepared(char *const argv[], size_t limit, int time
     if (got > 0) {
       if (used == limit) {
         error = EOVERFLOW;
+        break;
+      }
+      // 途中のヌル文字で不正な後続出力が隠れないようにする。
+      if (memchr(text + used, '\0', (size_t)got)) {
+        error = EIO;
         break;
       }
       used += (size_t)got;

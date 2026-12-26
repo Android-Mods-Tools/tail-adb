@@ -39,6 +39,14 @@ internal data class NetworkCheck(val result: String, val user: Int, val boot: In
         result.takeIf { boot >= 0 && boot == currentBoot && user == selected && now - time in 0L until 45_000L }
 }
 
+internal enum class WirelessAdbState {
+    ENABLED, DISABLED, UNKNOWN, ERROR;
+
+    companion object {
+        fun parse(value: String): WirelessAdbState? = entries.firstOrNull { it.name == value }
+    }
+}
+
 object State {
     const val ACTION = "net.ryuya_dev.tailadb.STATE"
     private var currentStatus: BackendStatus? = null
@@ -46,6 +54,15 @@ object State {
     @Volatile
     internal var rootAvailable = false
         private set
+    // Android 側でも変わる設定なので、前回のプロセスの値は復元しない。
+    internal var wirelessAdb = WirelessAdbState.UNKNOWN
+        private set
+
+    internal fun setWirelessAdb(context: Context, state: WirelessAdbState) {
+        if (wirelessAdb == state) return
+        wirelessAdb = state
+        notifyChange(context)
+    }
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences("state", Context.MODE_PRIVATE)

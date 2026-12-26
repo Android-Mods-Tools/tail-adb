@@ -51,6 +51,7 @@
 #include "status_record.h"
 #include "package_uids.h"
 #include "network_events.h"
+#include "wireless_adb.h"
 
 #define TOKEN_BYTES 32
 #define MAX_REQUEST 4096
@@ -1254,6 +1255,51 @@ static void health_reply(int listener, struct backend *backend,
   }
 }
 
+static enum wireless_adb_state read_wireless_adb(void) {
+  char *args[] = {"/system/bin/settings", "get", "global", "adb_wifi_enabled", NULL};
+  char *output = tailadb_capture(args, 16, 1500, &stopped);
+  enum wireless_adb_state state = tailadb_wireless_state(output);
+  free(output);
+  return state;
+}
+
+static enum wireless_adb_state set_wireless_adb(bool enable) {
+  char *args[] = {"/system/bin/settings", "put", "global", "adb_wifi_enabled",
+                  enable ? "1" : "0",     NULL};
+  char *output = tailadb_capture(args, 64, 1500, &stopped);
+  bool written = output && !*output;
+  free(output);
+  if (!written)
+    return WIRELESS_ERROR;
+  enum wireless_adb_state expected = enable ? WIRELESS_ENABLED : WIRELESS_DISABLED;
+  return read_wireless_adb() == expected ? expected : WIRELESS_ERROR;
+}
+
+static void on_listening(bool *was_listening, bool auto_disable_wifi_adb) {
+  // 待受開始の通知前に一度だけ処理する。切断時や停止時には復元しない。
+  if (tailadb_enter_listening(was_listening, auto_disable_wifi_adb) &&
+      read_wireless_adb() == WIRELESS_ENABLED)
+    set_wireless_adb(false);
+}
+
+static int wireless_adb_command(const char *operation) {
+  enum wireless_adb_state state;
+  if (!strcmp(operation, "status"))
+    state = read_wireless_adb();
+  else if (!strcmp(operation, "on") || !strcmp(operation, "off"))
+    state = set_wireless_adb(!strcmp(operation, "on"));
+  else {
+    record_state("ERROR_ARGUMENT", "");
+    return 2;
+  }
+  const char *label = state == WIRELESS_ENABLED    ? "ENABLED"
+                      : state == WIRELESS_DISABLED ? "DISABLED"
+                      : state == WIRELESS_ERROR    ? "ERROR"
+                                                   : "UNKNOWN";
+  record_state("WIRELESS_ADB", label);
+  return state == WIRELESS_ERROR ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   umask(077);
@@ -1261,6 +1307,8 @@ int main(int argc, char **argv) {
     record_state("ERROR_ROOT", "");
     return 1;
   }
+  if (argc == 3 && !strcmp(argv[1], "--wireless-adb"))
+    return wireless_adb_command(argv[2]);
   if (argc == 3 && !strcmp(argv[1], "--status"))
     return status_backend(argv[2]);
   if (argc == 3 && !strcmp(argv[1], "--stop"))
@@ -1291,7 +1339,7 @@ int main(int argc, char **argv) {
   bool force_compat = argc > 1 && !strcmp(argv[1], "--start-force-compat");
   bool daemonize = force_compat || (argc > 1 && !strcmp(argv[1], "--start"));
   int argument = daemonize ? 2 : 1;
-  if (argc != argument + 7 && argc != argument + 8) {
+  if (argc != argument + 7 && argc != argument + 8 && argc != argument + 9) {
     record_state("ERROR_ARGUMENT", "");
     return 2;
   }
@@ -1301,11 +1349,14 @@ int main(int argc, char **argv) {
   long port = strtol(argv[argument + 3], &end, 10);
   char *user_end;
   long user_id = strtol(argv[argument + 4], &user_end, 10);
-  const char *auth_mode = argc == argument + 8 ? argv[argument + 7] : "host";
+  const char *auth_mode = argc >= argument + 8 ? argv[argument + 7] : "host";
+  const char *wifi_mode = argc == argument + 9 ? argv[argument + 8] : "keep-wifi-adb";
+  bool auto_disable_wifi_adb = !strcmp(wifi_mode, "auto-disable-wifi-adb");
   struct authorization shell_authorization = {0};
   struct authorization root_authorization = {0};
   if (*end || *user_end || port < 1024 || port > 65535 || user_id < 0 || user_id > 21474 ||
       tailadb_auth_mode(auth_mode) == TAILADB_MODE_INVALID ||
+      (!auto_disable_wifi_adb && strcmp(wifi_mode, "keep-wifi-adb")) ||
       strcmp(directory, "/data/local/tmp/net.ryuya_dev.tailadb") || strlen(shim) > 500 ||
       strlen(su_source) > 500 || !parse_authorization(argv[argument + 5], &shell_authorization) ||
       !parse_authorization(argv[argument + 6], &root_authorization)) {
@@ -1428,6 +1479,7 @@ int main(int argc, char **argv) {
   int health_port = port == 65535 ? 65534 : (int)port + 1;
   struct vpn health_vpn = {0};
   struct tailadb_recovery recovery = {0};
+  bool was_listening = false;
   while (!stopped) {
     tailadb_child_stable(&recovery, tailadb_now_ms());
     if (backend.child && waitpid(backend.child, NULL, WNOHANG) == backend.child) {
@@ -1435,6 +1487,9 @@ int main(int argc, char **argv) {
       if (!recover_child(&backend, &recovery))
         break;
     }
+    // 復旧待ちや鍵の変更で子が終了したときだけ、新たな待受として扱う。
+    if (!backend.child)
+      was_listening = false;
     if (!tailadb_poll_timeout(&recovery, tailadb_now_ms())) {
       struct vpn next = {0};
       struct vpn_scan scan = {0};
@@ -1601,6 +1656,7 @@ int main(int argc, char **argv) {
         recovery.retry_at = 0;
       }
       if (available && backend.child) {
+        on_listening(&was_listening, auto_disable_wifi_adb);
         if (backend.active)
           maybe_probe_backend(&backend, tailadb_now_ms(), false);
         char info[160];
