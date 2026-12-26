@@ -9,7 +9,7 @@ test_root="$(cd "$(dirname "$0")/.." && pwd)"
 test_output="$(mktemp -d)"
 trap 'rm -rf "$test_output"' EXIT
 for test_name in backend_status wireless_adb auth_policy recovery_io session_wait; do
-  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Wno-unused-function \
+  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
     -I"$test_root/tests/host_include" \
     "$test_root/tests/${test_name}_integration.c" -o "$test_output/$test_name" -ldl -pthread
   "$test_output/$test_name"

@@ -34,6 +34,7 @@
 
 #define TOKEN_BYTES 32
 #define MAX_ALLOWED 32
+#define MAX_SESSIONS 8
 #define LOG_TAG "TailAdbPolicy"
 #define AUTH_INFO(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define AUTH_WARN(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
@@ -45,7 +46,8 @@ enum control_type {
   CONTROL_BROKER = 4,
   CONTROL_FAILURE = 5,
   CONTROL_PROBE = 6,
-  CONTROL_PONG = 7
+  CONTROL_PONG = 7,
+  CONTROL_PENDING = 8
 };
 
 struct control_message {
@@ -66,14 +68,14 @@ static struct override props[] = {{"service.adb.listen_addrs", ""},
                                   {"ro.adb.secure", "1"},
                                   {"ro.secure", "1"}};
 static pid_t daemon_pid, parent_pid;
-static int inherited_fd = -1, control_fd = -1, active_fd = -1;
+static int inherited_fd = -1, control_fd = -1;
 static struct sockaddr_in endpoint;
 static struct in_addr allowed_shell[MAX_ALLOWED];
 static size_t allowed_shell_count;
-static uint32_t active_peer;
 static bool configured, ready_sent, token_valid;
 static unsigned next_transport_fd = 128;
 static uint8_t active_token[TOKEN_BYTES];
+static uint32_t close_generation;
 static char shell_path[PATH_MAX + 160];
 static pthread_mutex_t session_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -96,9 +98,39 @@ static int (*real_property_set)(const char *, const char *);
 static struct tailadb_session_wait session_wait = {.read_fd = -1, .write_fd = -1};
 
 static struct tailadb_session_wait watchdog_wake = {.read_fd = -1, .write_fd = -1};
-static struct tailadb_transport_watchdog watchdog;
-static dev_t active_dev;
-static ino_t active_ino;
+
+struct session_slot {
+  int fd;
+  dev_t dev;
+  ino_t ino;
+  uint32_t peer;
+  struct tailadb_transport_watchdog watchdog;
+};
+static struct session_slot sessions[MAX_SESSIONS] = {[0 ... MAX_SESSIONS - 1] = {.fd = -1}};
+
+static struct session_slot *find_session_by_fd_locked(int fd) {
+  if (fd < 0)
+    return NULL;
+  for (size_t i = 0; i < MAX_SESSIONS; i++)
+    if (sessions[i].fd == fd)
+      return &sessions[i];
+  return NULL;
+}
+
+static struct session_slot *find_free_session_locked(void) {
+  for (size_t i = 0; i < MAX_SESSIONS; i++)
+    if (sessions[i].fd < 0)
+      return &sessions[i];
+  return NULL;
+}
+
+static size_t active_session_count_locked(void) {
+  size_t count = 0;
+  for (size_t i = 0; i < MAX_SESSIONS; i++)
+    if (sessions[i].fd >= 0)
+      count++;
+  return count;
+}
 
 struct local_auth_context {
   uint32_t marker;
@@ -317,7 +349,10 @@ void adbd_auth_delete(void *context) {
 
 static bool approved_auth_session(void) {
   pthread_mutex_lock(&session_lock);
-  bool allowed = token_valid && shell_allowed(active_peer);
+  bool allowed = token_valid && active_session_count_locked() > 0;
+  for (size_t i = 0; allowed && i < MAX_SESSIONS; i++)
+    if (sessions[i].fd >= 0 && !shell_allowed(sessions[i].peer))
+      allowed = false;
   pthread_mutex_unlock(&session_lock);
   return allowed;
 }
@@ -654,10 +689,14 @@ int access(const char *path, int mode) {
 }
 
 static void send_control(const struct control_message *message) {
+  // 許可待ちの表示で制御ソケットが詰まっても、接続の受付や切断処理は止めない。
+  bool pending = message->type == CONTROL_PENDING;
   ssize_t sent;
   do {
-    sent = send(control_fd, message, sizeof(*message), MSG_NOSIGNAL);
+    sent = send(control_fd, message, sizeof(*message), MSG_NOSIGNAL | (pending ? MSG_DONTWAIT : 0));
   } while (sent < 0 && errno == EINTR);
+  if (pending && sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+    return;
   if (sent != sizeof(*message))
     die(127);
 }
@@ -685,7 +724,7 @@ int shutdown(int fd, int how) {
   int saved = errno;
   if (own_process() && (how == SHUT_RDWR || how == SHUT_RD)) {
     pthread_mutex_lock(&session_lock);
-    if (fd >= 0 && fd == active_fd)
+    if (find_session_by_fd_locked(fd))
       wake_watchdog();
     pthread_mutex_unlock(&session_lock);
   }
@@ -693,38 +732,38 @@ int shutdown(int fd, int how) {
   return result;
 }
 
-static void clear_active_session_locked(const char *reason) {
-  AUTH_INFO("socket close fd=%d reason=%s", active_fd, reason);
-  struct control_message message = {.type = CONTROL_CLOSED};
+static void clear_session_locked(struct session_slot *slot, const char *reason) {
+  AUTH_INFO("socket close fd=%d reason=%s", slot->fd, reason);
+  struct control_message message = {.type = CONTROL_CLOSED, .peer = slot->peer};
   send_control(&message);
-  active_fd = -1;
-  active_dev = 0;
-  active_ino = 0;
-  active_peer = 0;
-  token_valid = false;
-  secure_zero(active_token, sizeof(active_token));
-  tailadb_watchdog_reset(&watchdog);
+  *slot = (struct session_slot){.fd = -1};
+  if (!active_session_count_locked()) {
+    token_valid = false;
+    secure_zero(active_token, sizeof(active_token));
+    close_generation = 0;
+  } else {
+    close_generation++;
+  }
   if (!tailadb_session_wait_signal(&session_wait))
     die(127);
   wake_watchdog();
 }
 
-static void check_active_transport_locked(int64_t now_ms, bool request_probe,
-                                          bool immediate_shutdown) {
-  if (active_fd < 0)
-    return;
+static void check_transport_locked(struct session_slot *slot, int64_t now_ms, bool request_probe,
+                                   bool immediate_shutdown) {
+  struct tailadb_transport_watchdog *watchdog = &slot->watchdog;
   // 検査直後に元の番号が再利用されても、別のソケットを操作しないよう参照を固定する。
   int transport;
   do {
-    transport = fcntl(active_fd, F_DUPFD_CLOEXEC, 3);
+    transport = fcntl(slot->fd, F_DUPFD_CLOEXEC, 3);
   } while (transport < 0 && errno == EINTR);
   if (transport < 0) {
     // FD 不足だけで生存中の所有者を切断しない。複製できなければ読み取りに限定する。
     enum tailadb_transport_liveness status =
-        tailadb_transport_inspect(active_fd, active_dev, active_ino);
+        tailadb_transport_inspect(slot->fd, slot->dev, slot->ino);
     if (status == TAILADB_TRANSPORT_GONE)
-      clear_active_session_locked("fd_gone");
-    else if (tailadb_watchdog_step(&watchdog, now_ms, status == TAILADB_TRANSPORT_LIVE) ==
+      clear_session_locked(slot, "fd_gone");
+    else if (tailadb_watchdog_step(watchdog, now_ms, status == TAILADB_TRANSPORT_LIVE) ==
              TAILADB_WATCHDOG_RECYCLE_BACKEND) {
       pthread_mutex_unlock(&session_lock);
       die(124);
@@ -732,16 +771,16 @@ static void check_active_transport_locked(int64_t now_ms, bool request_probe,
     return;
   }
   enum tailadb_transport_liveness status =
-      tailadb_transport_inspect(transport, active_dev, active_ino);
+      tailadb_transport_inspect(transport, slot->dev, slot->ino);
   enum tailadb_watchdog_action action = TAILADB_WATCHDOG_NONE;
   if (status == TAILADB_TRANSPORT_LIVE) {
-    action = tailadb_watchdog_step(&watchdog, now_ms, true);
+    action = tailadb_watchdog_step(watchdog, now_ms, true);
     if (action == TAILADB_WATCHDOG_RESTORE_KEEPALIVE) {
       if (!tailadb_transport_health(transport))
-        status = tailadb_transport_inspect(transport, active_dev, active_ino);
-    } else if (request_probe && tailadb_watchdog_request_probe(&watchdog, now_ms)) {
+        status = tailadb_transport_inspect(transport, slot->dev, slot->ino);
+    } else if (request_probe && tailadb_watchdog_request_probe(watchdog, now_ms)) {
       if (!tailadb_transport_probe_profile(transport)) {
-        status = tailadb_transport_inspect(transport, active_dev, active_ino);
+        status = tailadb_transport_inspect(transport, slot->dev, slot->ino);
         if (status == TAILADB_TRANSPORT_LIVE)
           tailadb_transport_health(transport);
       }
@@ -749,9 +788,9 @@ static void check_active_transport_locked(int64_t now_ms, bool request_probe,
     }
   }
   if (status == TAILADB_TRANSPORT_GONE) {
-    clear_active_session_locked("fd_gone");
+    clear_session_locked(slot, "fd_gone");
   } else if (status == TAILADB_TRANSPORT_DEAD) {
-    action = tailadb_watchdog_mark_dead(&watchdog, now_ms, immediate_shutdown);
+    action = tailadb_watchdog_mark_dead(watchdog, now_ms, immediate_shutdown);
     if (action == TAILADB_WATCHDOG_SHUTDOWN_ACTIVE) {
       real_shutdown(transport, SHUT_RDWR);
       wake_watchdog();
@@ -765,6 +804,28 @@ static void check_active_transport_locked(int64_t now_ms, bool request_probe,
   }
 }
 
+static void check_all_transports_locked(int64_t now_ms, bool request_probe,
+                                        bool immediate_shutdown) {
+  for (size_t i = 0; i < MAX_SESSIONS; i++)
+    if (sessions[i].fd >= 0)
+      check_transport_locked(&sessions[i], now_ms, request_probe, immediate_shutdown);
+}
+
+static int watchdog_timeout_locked(int64_t now_ms, bool waiting) {
+  int timeout = -1;
+  for (size_t i = 0; i < MAX_SESSIONS; i++) {
+    if (sessions[i].fd < 0)
+      continue;
+    const struct tailadb_transport_watchdog *watchdog = &sessions[i].watchdog;
+    int remaining = tailadb_watchdog_timeout_ms(watchdog, now_ms);
+    if (waiting && watchdog->probe_active && remaining > 500)
+      remaining = 500;
+    if (remaining >= 0 && (timeout < 0 || remaining < timeout))
+      timeout = remaining;
+  }
+  return timeout;
+}
+
 void adbd_auth_run(void *context) {
   if (!own_process() || context != &auth_context)
     die(123);
@@ -772,13 +833,15 @@ void adbd_auth_run(void *context) {
   for (;;) {
     pthread_mutex_lock(&session_lock);
     // 切断通知は読み捨てられないので、検知後は終了通知と期限だけを待つ。
-    struct pollfd descriptors[] = {
-        {.fd = control_fd, .events = POLLIN},
-        {.fd = watchdog_wake.read_fd, .events = POLLIN},
-        {.fd = watchdog.dead_seen ? -1 : active_fd, .events = POLLRDHUP}};
-    int timeout = tailadb_watchdog_timeout_ms(&watchdog, monotonic_ms());
+    struct pollfd descriptors[2 + MAX_SESSIONS] = {{.fd = control_fd, .events = POLLIN},
+                                                   {.fd = watchdog_wake.read_fd, .events = POLLIN}};
+    nfds_t count = 2;
+    for (size_t i = 0; i < MAX_SESSIONS; i++)
+      if (sessions[i].fd >= 0 && !sessions[i].watchdog.dead_seen)
+        descriptors[count++] = (struct pollfd){.fd = sessions[i].fd, .events = POLLRDHUP};
+    int timeout = watchdog_timeout_locked(monotonic_ms(), false);
     pthread_mutex_unlock(&session_lock);
-    int result = poll(descriptors, 3, timeout);
+    int result = poll(descriptors, count, timeout);
     if (result < 0 && errno == EINTR)
       continue;
     if (result < 0 || ((descriptors[0].revents | descriptors[1].revents) &
@@ -801,9 +864,10 @@ void adbd_auth_run(void *context) {
     }
     pthread_mutex_lock(&session_lock);
     bool fast = probe && message.peer != 0;
-    check_active_transport_locked(monotonic_ms(), fast, fast);
+    check_all_transports_locked(monotonic_ms(), fast, fast);
     if (probe) {
-      struct control_message pong = {.type = CONTROL_PONG, .peer = active_fd >= 0 ? 1U : 0U};
+      struct control_message pong = {.type = CONTROL_PONG,
+                                     .peer = (uint32_t)active_session_count_locked()};
       send_control(&pong);
     }
     pthread_mutex_unlock(&session_lock);
@@ -869,17 +933,6 @@ static void ready(void) {
 static int accepted(int fd, const struct sockaddr *address, socklen_t length) {
   if (fd < 0)
     return fd;
-  unsigned minimum = __atomic_fetch_add(&next_transport_fd, 1, __ATOMIC_RELAXED);
-  if (minimum > 4096)
-    minimum = 128;
-  int stable_fd = fcntl(fd, F_DUPFD_CLOEXEC, (int)minimum);
-  int duplicate_error = errno;
-  close(fd);
-  if (stable_fd < 0) {
-    errno = duplicate_error;
-    return -1;
-  }
-  fd = stable_fd;
   struct sockaddr_in peer = {0};
   if (!address || length < sizeof(peer) || address->sa_family != AF_INET) {
     close(fd);
@@ -892,6 +945,35 @@ static int accepted(int fd, const struct sockaddr *address, socklen_t length) {
     errno = EACCES;
     return -1;
   }
+  if (endpoint.sin_addr.s_addr != 0 && peer.sin_addr.s_addr == endpoint.sin_addr.s_addr) {
+    AUTH_WARN("rejected self connection");
+    close(fd);
+    errno = EACCES;
+    return -1;
+  }
+  char peer_text[INET_ADDRSTRLEN] = {0};
+  inet_ntop(AF_INET, &peer.sin_addr, peer_text, sizeof(peer_text));
+  if (!shell_allowed(peer.sin_addr.s_addr)) {
+    struct control_message pending = {.type = CONTROL_PENDING, .peer = peer.sin_addr.s_addr};
+    pthread_mutex_lock(&session_lock);
+    send_control(&pending);
+    pthread_mutex_unlock(&session_lock);
+    AUTH_WARN("rejected unauthorized peer=%s", peer_text);
+    close(fd);
+    errno = EACCES;
+    return -1;
+  }
+  unsigned minimum = __atomic_fetch_add(&next_transport_fd, 1, __ATOMIC_RELAXED);
+  if (minimum > 4096)
+    minimum = 128;
+  int stable_fd = fcntl(fd, F_DUPFD_CLOEXEC, (int)minimum);
+  int duplicate_error = errno;
+  close(fd);
+  if (stable_fd < 0) {
+    errno = duplicate_error;
+    return -1;
+  }
+  fd = stable_fd;
   if (!tailadb_transport_health(fd)) {
     int saved = errno;
     close(fd);
@@ -907,19 +989,16 @@ static int accepted(int fd, const struct sockaddr *address, socklen_t length) {
     errno = saved;
     return -1;
   }
-  bool probed_for_waiter = false;
-  while (active_fd >= 0) {
-    int64_t now = monotonic_ms();
-    check_active_transport_locked(now, !probed_for_waiter, true);
-    if (active_fd < 0)
-      break;
-    if (!probed_for_waiter) {
-      AUTH_INFO("transport slot busy; parking unauthenticated connection");
-      probed_for_waiter = true;
-    }
-    int wait_ms = tailadb_watchdog_timeout_ms(&watchdog, now);
-    if (watchdog.probe_active && wait_ms > 500)
-      wait_ms = 500;
+  int64_t now = monotonic_ms();
+  check_all_transports_locked(now, false, true);
+  struct session_slot *slot = find_free_session_locked();
+  if (!slot) {
+    AUTH_INFO("all transport slots busy; parking unauthenticated connection");
+    check_all_transports_locked(now, true, true);
+    slot = find_free_session_locked();
+  }
+  while (!slot) {
+    int wait_ms = watchdog_timeout_locked(now, true);
     pthread_mutex_unlock(&session_lock);
     int available = tailadb_session_wait_poll_timeout(&session_wait, fd, wait_ms);
     if (available <= 0) {
@@ -929,27 +1008,28 @@ static int accepted(int fd, const struct sockaddr *address, socklen_t length) {
       return -1;
     }
     pthread_mutex_lock(&session_lock);
+    now = monotonic_ms();
+    check_all_transports_locked(now, false, true);
+    slot = find_free_session_locked();
   }
-  if (getrandom(active_token, sizeof(active_token), 0) != sizeof(active_token)) {
-    secure_zero(active_token, sizeof(active_token));
-    pthread_mutex_unlock(&session_lock);
-    close(fd);
-    errno = EIO;
-    return -1;
+  if (!active_session_count_locked()) {
+    if (getrandom(active_token, sizeof(active_token), 0) != sizeof(active_token)) {
+      secure_zero(active_token, sizeof(active_token));
+      pthread_mutex_unlock(&session_lock);
+      close(fd);
+      errno = EIO;
+      return -1;
+    }
+    token_valid = true;
   }
-  active_fd = fd;
-  active_dev = st.st_dev;
-  active_ino = st.st_ino;
-  tailadb_watchdog_attach(&watchdog);
-  wake_watchdog();
-  active_peer = peer.sin_addr.s_addr;
-  token_valid = true;
-  char peer_text[INET_ADDRSTRLEN] = {0};
-  inet_ntop(AF_INET, &peer.sin_addr, peer_text, sizeof(peer_text));
+  *slot = (struct session_slot){
+      .fd = fd, .dev = st.st_dev, .ino = st.st_ino, .peer = peer.sin_addr.s_addr};
+  tailadb_watchdog_attach(&slot->watchdog);
   AUTH_INFO("socket accepted fd=%d peer=%s", fd, peer_text);
   struct control_message message = {.type = CONTROL_CONNECTED, .peer = peer.sin_addr.s_addr};
   memcpy(message.token, active_token, sizeof(active_token));
   send_control(&message);
+  wake_watchdog();
   pthread_mutex_unlock(&session_lock);
   return fd;
 }
@@ -991,8 +1071,9 @@ int accept(int fd, struct sockaddr *address, socklen_t *length) {
 static void session_closed(int fd) {
   if (own_process()) {
     pthread_mutex_lock(&session_lock);
-    if (fd >= 0 && fd == active_fd)
-      clear_active_session_locked("close");
+    struct session_slot *slot = find_session_by_fd_locked(fd);
+    if (slot)
+      clear_session_locked(slot, "close");
     pthread_mutex_unlock(&session_lock);
   }
 }
@@ -1053,7 +1134,8 @@ int execle(const char *path, const char *arg, ...) {
     errno = EACCES;
     return -1;
   }
-  struct control_message broker_message = {.type = CONTROL_BROKER};
+  // fork 後に shell 専用の接続が切れても、子に新たな root 権限を与えない。
+  struct control_message broker_message = {.type = CONTROL_BROKER, .peer = close_generation};
   memcpy(broker_message.token, token, sizeof(token));
   send_broker(&broker_message, broker[1]);
   real_close(broker[1]);

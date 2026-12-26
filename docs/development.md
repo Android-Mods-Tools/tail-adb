@@ -33,17 +33,17 @@ supervisorは `SO_BINDTODEVICE` とアドレス指定、`android_setsocknetwork(
 
 プロセス内shimは追加adbdだけの設定補助です。`service.adb.listen_addrs` を `acceptfd:` にし、USB利用・追加TLSサーバー・root権限での待受を無効にします。通常のプロパティ領域へ書き込みません。起動直後にroot管理の `ksu` ドメインから標準の `adbd` ドメインへ移り、UID/GID 2000、capabilityなし、`u:r:adbd:s0` を確認してから初めてacceptを許可します。AOSPの `adbd` から `shell` への自動ドメイン遷移によって、接続先コマンドは `u:r:shell:s0` になります。shimが読み込めない、SELinux遷移・隔離・資格情報・親との制御接続のいずれかを確認できない場合は開始を取りやめます。
 
-同時に受け付けるADBトランスポートを1つに限定し、accept時に接続元Tailscale IPv4と256-bitのセッショントークンをroot supervisorへ通知します。Samsung実装では低位のaccept済みFDがtransport登録時に閉じられたため、shimはsocketを`F_DUPFD_CLOEXEC`で128以上へ移してからadbdへ返します。plain `close()`とbionicの`android_fdsan_close_with_tag()`の両方を捕捉し、切断時に接続元とトークンを消去します。
+端末自身とCGNAT範囲外の送信元を拒否し、shell未許可の接続はadbdへ渡す前に閉じます。未許可のIPは `CONTROL_PENDING` で通知し、接続中のホストがいない場合だけ許可待ちとして表示します。許可済みのADBトランスポートは最大8本です。最初の接続時に256-bitのトークンを生成し、接続ごとに送信元Tailscale IPv4と共通のトークンをroot supervisorへ通知します。Samsung実装では低位のaccept済みFDがtransport登録時に閉じられたため、shimはsocketを`F_DUPFD_CLOEXEC`で128以上へ移してからadbdへ返します。plain `close()`とbionicの`android_fdsan_close_with_tag()`の両方を捕捉し、切断した接続の枠だけを解放します。最後の接続が閉じるとトークンを消去します。
 
-shell起動時だけトークンとbroker FDを環境へ渡し、PATHの先頭にはroot所有ディレクトリへコピーした制限付き`su`クライアントを追加します。追加adbdはPID 1を基準にした新しいmount namespaceで動きます。supervisorの起動時に適用したKernelSUのno-new-privileges属性は子孫へ継承されるため、UID 2000の標準shell互換性を保ったまま、`/system/bin/su`などKernelSU側の入口から再昇格できません。brokerは接続元IPがroot許可リストにあること、トークン、UID/GID 2000、SELinux peer context `u:r:shell:s0`、渡された標準入出力FDをすべて確認してから、既にUID 0のbroker子プロセスでrootコマンドを実行します。rootコマンドの子プロセスはPID 1のmountを基準に専用namespaceへ移り、起動元アプリのデータ隔離を引き継ぎません。切り替えに失敗した場合はコマンドを実行しません。検査エラー、短い制御メッセージ、余分なancillary data、タイムアウトは拒否側に倒します。
+shell起動時だけトークンとbroker FDを環境へ渡し、PATHの先頭にはroot所有ディレクトリへコピーした制限付き`su`クライアントを追加します。追加adbdはPID 1を基準にした新しいmount namespaceで動きます。supervisorの起動時に適用したKernelSUのno-new-privileges属性は子孫へ継承されるため、UID 2000の標準shell互換性を保ったまま、`/system/bin/su`などKernelSU側の入口から再昇格できません。supervisorはbrokerを作る時点で全接続元のIPがroot許可リストにある場合に限り、昇格を許可します。forkからbroker作成までに切断があった場合は、`CONTROL_BROKER` の `peer` に入れた切断回数を照合して昇格を拒否します。brokerはこの許可、トークン、UID/GID 2000、SELinux peer context `u:r:shell:s0`、渡された標準入出力FDをすべて確認してから、既にUID 0のbroker子プロセスでrootコマンドを実行します。rootコマンドの子プロセスはPID 1のmountを基準に専用namespaceへ移り、起動元アプリのデータ隔離を引き継ぎません。切り替えに失敗した場合はコマンドを実行しません。検査エラー、短い制御メッセージ、余分なancillary data、タイムアウトは拒否側に倒します。
 
-ADBのRSA challenge/responseは維持しますが、Samsung実機の`u:r:adbd:s0`からclassic `/data/misc/adb/adb_keys`を読む経路は拒否されました。そこで未知キーの認証callbackでは、現在accept中のTailscale IPがアプリのshell許可リストにある場合だけ、そのセッションを承認します。未許可IPは`unauthorized`のままです。公開鍵をシステム鍵ストアやアプリ設定へ保存せず、秘密鍵、公開鍵本文、セッショントークンをログへ出しません。root許可はshell許可の部分集合として別に検査します。
+ADBのRSA challenge/responseは維持しますが、Samsung実機の`u:r:adbd:s0`からclassic `/data/misc/adb/adb_keys`を読む経路は拒否されました。認証callbackでは、有効なトークンがあり、接続が1本以上あり、すべての接続元がshell許可リストにあることを確認します。未知キーを承認するのはホスト認証モードの場合だけです。公開鍵をシステム鍵ストアやアプリ設定へ保存せず、秘密鍵、公開鍵本文、セッショントークンをログへ出しません。root許可はshell許可の部分集合として別に検査します。
 
 終了はroot所有PID・UID・lock FDを検査し、pidfdで特定したプロセスへSIGTERMを送ります。3秒で終了しない場合だけ同じpidfdへSIGKILLを送ります。PID再利用による別プロセスの停止を防ぎます。追加adbdは親死亡時にSIGKILLされ、UID降格後にも親死亡通知を設定し直します。3回の短時間連続異常終了で停止し、60秒以上安定した後は失敗回数をリセットします。VPNインターフェース以外への接続はソケット自身の拘束で拒否します。
 
 回線復旧の期限・イベント集約・再試行・クラッシュ判定は `native/network_recovery.h` に分離しています。netlinkは250 msで集約し、確認は最短1秒間隔、通常は15秒の絶対期限で実行します。イベントやADB制御メッセージの連続受信で確認期限を延ばしません。VPN検査は固定argvで実行し、出力・実行時間・全体の検査予算に上限を設けます。一時的なbind失敗は1、2、4、8、15秒で再試行し、権限エラーやポート競合は停止します。VPN所有者・アドレス・インターフェース・network handleが変わらない回線変更ではbackendを維持します。再作成時はpeer、トークン、FDをまとめて破棄します。policyもprivate作業ディレクトリへコピーし、APK更新で古いnativeLibraryDirが消えても再起動できるようにしています。
 
-受け付けたADB TCPにはkeepaliveと45秒のTCP_USER_TIMEOUTを設定し、通信断で単一transport枠が永久に残らないようにしています。`--network-check <user>` は実際のTailscale所有UIDまで照合する読み取り専用操作です。Java側のroot呼び出しも非同期読み取りとタイムアウトを分離し、標準出力待ちで処理中状態が固定されることを防ぎます。
+受け付けたADB TCPにはkeepaliveと45秒のTCP_USER_TIMEOUTを設定し、各接続の切断と監視期限を個別に確認します。`--network-check <user>` は実際のTailscale所有UIDまで照合する読み取り専用操作です。Java側のroot呼び出しも非同期読み取りとタイムアウトを分離し、標準出力待ちで処理中状態が固定されることを防ぎます。
 
 PC連携のプロトコルと境界は[通信復旧の設計](network-recovery.md)を参照してください。
 

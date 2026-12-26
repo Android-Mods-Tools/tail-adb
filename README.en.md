@@ -23,7 +23,7 @@ No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not unlock the 
 If you already have an ADB connection from your PC, you can also use the command below to install or update the app.
 
 ```sh
-adb install -r TailAdb-0.2.38-release.apk
+adb install -r TailAdb-0.2.39-release.apk
 ```
 
 Tail ADB requests root access automatically on first launch. If you deny the request, tap the error to see instructions under **Details**. Grant Tail ADB root access in your root manager, return to the app, and tap **Start ADB**.
@@ -39,7 +39,7 @@ Tail ADB requests root access automatically on first launch. If you deny the req
 adb connect 100.64.0.10:5555
 ```
 
-A new host appears as `unauthorized`. The app shows the PC’s Tailscale IP and **waiting for shell approval**. Verify the source IP and enable **Allow ADB shell**. Tail ADB restarts its listener to admit that PC.
+Tail ADB immediately closes connections from unapproved hosts. When no other host is connected, the app shows the PC’s Tailscale IP and **waiting for shell approval**. Verify the IP, enable **Allow ADB shell**, then repeat the command after the listener restarts. To add another PC, disconnect the active hosts first so the new IP can appear.
 
 The listener stays active without a persistent notification when you close the app’s UI. Tap **Stop** to shut it down.
 
@@ -53,11 +53,11 @@ uid=2000(shell) ... context=u:r:shell:s0
 
 Network operations inside ADB shell run in a separate network namespace, isolated from regular app traffic.
 
-Review and change permissions for each source Tailscale IP under **Settings → Authorized hosts**. Changing permissions while the listener is running restarts it.
+Review and change permissions for each source Tailscale IP under **Settings → Authorized hosts**. Changing permissions restarts the listener and disconnects all hosts. **A new shell can use `su` only if every connected host has root permission.** If a shell-only host disconnects, open a new shell to use the updated permissions.
 
 | Action | Result |
 | --- | --- |
-| Enable **Allow root elevation** and confirm the prompt | This also grants shell access. That PC can run `su -c <command>` inside ADB shell. |
+| Enable **Allow root elevation** and confirm the prompt | This grants both shell access and permission to request root. |
 | Disable **Allow root elevation** | Shell access stays enabled. |
 | Disable **Allow ADB shell** | Root access is also revoked. |
 
@@ -111,7 +111,7 @@ Tailscale-only binding, UID 2000 shell isolation, and host restrictions remain i
 **Settings → Start automatically** defaults to on and preserves a saved off setting. When enabled, Tail ADB attempts to start with the saved settings and permissions after a normal boot or soft reboot. If root is unavailable, it displays an error and stops without repeatedly requesting access in the background.
 
 - **Connection → Check selected user’s Tailscale connection** distinguishes a connection under another user only, no connection, and a failed check. It leaves the destination and permissions unchanged. If multiple VPN candidates appear, check the selected user. Disconnect extra VPNs if several belong to that user.
-- If another PC is connected, a new connection waits for it to disconnect before taking over.
+- Approved hosts can use up to eight concurrent ADB sessions. Additional connections wait for a free slot. Connections from the phone’s own Tailscale IP are rejected.
 - While the state is stable, Tail ADB checks the VPN and refreshes the UI less often. Network changes trigger an earlier VPN check. The listener stays active across network changes as long as the same Tailscale connection remains valid.
 - If Tail ADB can no longer verify the selected user’s VPN, it closes the listener and retries at increasing intervals. It recreates the listener once it verifies the connection again. Commands running during an outage may be interrupted.
 

@@ -10,8 +10,8 @@
 #include <time.h>
 #include <unistd.h>
 
-// One listener thread waits for the current authenticated transport to close.
-// The pipe is private, nonblocking and close-on-exec; shell children never inherit it.
+// 全枠が埋まったときだけ受付スレッドが空きを待つ。通知用パイプは非ブロッキングで、
+// シェルの実行時に閉じる。
 struct tailadb_session_wait {
   int read_fd;
   int write_fd;

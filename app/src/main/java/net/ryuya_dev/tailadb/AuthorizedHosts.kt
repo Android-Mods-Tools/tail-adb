@@ -7,6 +7,7 @@ internal data class AuthorizedHosts(val shell: Set<String>, val root: Set<String
 
     // root の追加時は shell の枠も確認し、両方をまとめて更新する。
     fun change(host: String, rootAccess: Boolean, grant: Boolean): AuthorizedHosts? {
+        if (grant && !isTailnetAddress(host)) return null
         if (grant && host !in addresses && addresses.size >= MAX_ALLOWED_HOSTS) return null
         val nextShell = when {
             grant -> shell + host

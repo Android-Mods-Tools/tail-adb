@@ -58,19 +58,25 @@ static void check_key_snapshot(void) {
     for (int abi = TAILADB_AUTH_ANDROID16; abi <= TAILADB_AUTH_ANDROID17; abi++) {
       auth_abi = (enum tailadb_auth_abi)abi;
       delivered_keys = 0;
-      active_peer = inet_addr("100.64.0.11");
+      sessions[0] = (struct session_slot){.fd = 128, .peer = inet_addr("100.64.0.11")};
       allowed_shell_count = 1;
       allowed_shell[0].s_addr = inet_addr("100.64.0.12");
       token_valid = true;
       adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
       assert(delivered_keys == 0); // An Android key alone cannot grant Tailnet shell access.
-      allowed_shell[0].s_addr = active_peer;
+      allowed_shell[0].s_addr = sessions[0].peer;
       token_valid = false;
       adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
       assert(delivered_keys == 0);
       token_valid = true;
+      assert(approved_auth_session());
+      sessions[1] = (struct session_slot){.fd = 129, .peer = inet_addr("100.64.0.12")};
+      adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
+      assert(delivered_keys == 0);
+      allowed_shell[allowed_shell_count++].s_addr = sessions[1].peer;
       adbd_auth_get_public_keys(&auth_context, receive_key, &delivered_keys);
       assert(delivered_keys == 2);
+      sessions[1] = (struct session_slot){.fd = -1};
     }
     _exit(0);
   }
@@ -152,7 +158,9 @@ int main(void) {
     void *context = adbd_auth_new(&callbacks);
     assert(context == &auth_context);
 
-    active_peer = inet_addr("100.64.0.11");
+    token_valid = true;
+    assert(!approved_auth_session());
+    sessions[0] = (struct session_slot){.fd = 128, .peer = inet_addr("100.64.0.11")};
     allowed_shell_count = 1;
     allowed_shell[0].s_addr = inet_addr("100.64.0.12");
     token_valid = false;
@@ -162,9 +170,15 @@ int main(void) {
     token_valid = true;
     assert(adbd_auth_prompt_user_with_id(context, "test-key", 8, &approvals) > first);
     assert(approvals == 0); // A valid session is insufficient without the allowed host.
-    allowed_shell[0].s_addr = active_peer;
+    allowed_shell[0].s_addr = sessions[0].peer;
+    assert(approved_auth_session());
+    sessions[1] = (struct session_slot){.fd = 129, .peer = inet_addr("100.64.0.12")};
+    adbd_auth_prompt_user_with_id(context, "test-key", 8, &approvals);
+    assert(approvals == 0);
+    allowed_shell[allowed_shell_count++].s_addr = sessions[1].peer;
     adbd_auth_prompt_user_with_id(context, "test-key", 8, &approvals);
     assert(approvals == 1);
+    sessions[1] = (struct session_slot){.fd = -1};
     token_valid = false;
     adbd_auth_prompt_user_with_id(context, "test-key", 8, &approvals);
     assert(approvals == 1); // Revoking the session stops subsequent approvals.
@@ -176,6 +190,7 @@ int main(void) {
     adbd_auth_get_public_keys(context, receive_key, &delivered_keys);
     assert(delivered_keys == 0); // A missing Android keystore stays closed in paired-key mode.
     token_valid = false;
+    sessions[0] = (struct session_slot){.fd = -1};
 
     assert(adbd_auth_register_service(context, NULL, "_adb._tcp", 5555) == 1);
     assert(adbd_auth_unregister_service(context, "test", NULL) == 1);

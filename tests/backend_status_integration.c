@@ -68,6 +68,97 @@ static void check_start(char *start, char *auth, char *wifi, int expected, const
   close(output[0]);
 }
 
+static void expect_peer_record(const char *expected) {
+  char actual[256];
+  assert(read_control_record(test_directory, "peer", actual, sizeof(actual)));
+  assert(!strcmp(actual, expected));
+}
+
+static void test_peer_records(void) {
+  struct backend backend = {.listener = -1, .control = -1};
+  struct authorization shell = {0}, root = {0};
+  assert(parse_authorization("100.64.0.11,100.64.0.12,100.64.0.13", &shell));
+  assert(parse_authorization("100.64.0.11,100.64.0.13", &root));
+  struct control_message pending = {.type = CONTROL_PENDING, .peer = inet_addr("100.64.0.14")};
+  struct control_message first = {
+      .type = CONTROL_CONNECTED, .peer = inet_addr("100.64.0.11"), .token = {42}};
+  struct control_message second = first;
+  second.peer = inet_addr("100.64.0.12");
+  struct control_message broker = {.type = CONTROL_BROKER};
+  assert(handle_peer_message(&backend, &pending, &shell, &root));
+  assert(!backend.active && !backend.peer_count && !broker_root_allowed(&backend, &broker, &root));
+  expect_peer_record("TAILADB\tPEER\t100.64.0.14\tPENDING\n");
+  assert(handle_peer_message(&backend, &first, &shell, &root));
+  assert(handle_peer_message(&backend, &first, &shell, &root));
+  assert(backend.active && backend.peer_count == 2 &&
+         broker_root_allowed(&backend, &broker, &root));
+  expect_peer_record("TAILADB\tPEER\t100.64.0.11\tROOT\n");
+  assert(handle_peer_message(&backend, &second, &shell, &root));
+  assert(handle_peer_message(&backend, &pending, &shell, &root));
+  assert(backend.peer_count == 3 && !broker_root_allowed(&backend, &broker, &root));
+  expect_peer_record("TAILADB\tPEER\t100.64.0.11,100.64.0.12\tSHELL\n");
+
+  struct control_message closed = {.type = CONTROL_CLOSED, .peer = first.peer};
+  assert(handle_peer_message(&backend, &closed, &shell, &root));
+  assert(backend.active && backend.peer_count == 2 && backend.token[0] == 42);
+  expect_peer_record("TAILADB\tPEER\t100.64.0.11,100.64.0.12\tSHELL\n");
+  broker.peer = backend.close_generation;
+  assert(!broker_root_allowed(&backend, &broker, &root));
+  closed.peer = second.peer;
+  assert(handle_peer_message(&backend, &closed, &shell, &root));
+  assert(backend.active && backend.peer_count == 1 && backend.peers[0] == first.peer);
+  expect_peer_record("TAILADB\tPEER\t100.64.0.11\tROOT\n");
+  // 切断前に生成された子プロセスには、切断後の権限を適用しない。
+  assert(!broker_root_allowed(&backend, &broker, &root));
+  broker.peer = backend.close_generation;
+  assert(broker_root_allowed(&backend, &broker, &root));
+  closed.peer = first.peer;
+  assert(handle_peer_message(&backend, &closed, &shell, &root));
+  assert(!backend.active && !backend.peer_count && !backend.token[0]);
+  expect_peer_record("TAILADB\tPEER_CLOSED\t\n");
+
+  // 後から root 許可済みのホストが参加しても、先にいるホストの権限を超えない。
+  broker.peer = 0;
+  assert(handle_peer_message(&backend, &second, &shell, &root));
+  assert(handle_peer_message(&backend, &first, &shell, &root));
+  assert(!broker_root_allowed(&backend, &broker, &root));
+  expect_peer_record("TAILADB\tPEER\t100.64.0.12,100.64.0.11\tSHELL\n");
+  assert(handle_peer_message(&backend, &closed, &shell, &root));
+  expect_peer_record("TAILADB\tPEER\t100.64.0.12\tSHELL\n");
+  clear_backend_peer(&backend);
+
+  second.peer = inet_addr("100.64.0.13");
+  assert(handle_peer_message(&backend, &first, &shell, &root));
+  assert(handle_peer_message(&backend, &second, &shell, &root));
+  assert(broker_root_allowed(&backend, &broker, &root));
+  struct control_message pong = {.type = CONTROL_PONG, .peer = 2};
+  backend.probe_deadline = 123;
+  assert(handle_peer_message(&backend, &pong, &shell, &root));
+  assert(!backend.probe_deadline && backend.active && backend.peer_count == 2);
+  expect_peer_record("TAILADB\tPEER\t100.64.0.11,100.64.0.13\tROOT\n");
+  pong.peer = 0;
+  assert(handle_peer_message(&backend, &pong, &shell, &root));
+  assert(!backend.active && !backend.peer_count && !backend.token[0]);
+  expect_peer_record("TAILADB\tPEER_CLOSED\t\n");
+
+  // 最長の IPv4 表記を全枠に並べても、末尾の実効権限まで欠けない。
+  shell = (struct authorization){0};
+  assert(parse_authorization("100.127.255.100,100.127.255.101,100.127.255.102,100.127.255.103,"
+                             "100.127.255.104,100.127.255.105,100.127.255.106,100.127.255.107",
+                             &shell));
+  assert(shell.count == MAX_SESSIONS);
+  for (size_t i = 0; i < shell.count; i++) {
+    first.peer = shell.addresses[i].s_addr;
+    assert(handle_peer_message(&backend, &first, &shell, &root));
+  }
+  assert(!handle_peer_message(&backend, &first, &shell, &root));
+  assert(backend.peer_count == MAX_SESSIONS);
+  expect_peer_record(
+      "TAILADB\tPEER\t100.127.255.100,100.127.255.101,100.127.255.102,100.127.255.103,"
+      "100.127.255.104,100.127.255.105,100.127.255.106,100.127.255.107\tSHELL\n");
+  clear_backend_peer(&backend);
+}
+
 static void test_recovered_state(void) {
   // 別プロセスで記録し、以後の照会テストにファイル名やキャッシュを残さない。
   pid_t child = fork();
@@ -76,6 +167,7 @@ static void test_recovered_state(void) {
     daemon_child = true;
     snprintf(status_path, sizeof(status_path), "%s/status", test_directory);
     snprintf(peer_path, sizeof(peer_path), "%s/peer", test_directory);
+    test_peer_records();
     const char *states[] = {"LISTENING", "WAITING_TAILSCALE"};
     const char *details[] = {"100.64.0.10:5555\ttun0\t0\t42\t5556", "0"};
     for (int i = 0; i < 2; i++) {

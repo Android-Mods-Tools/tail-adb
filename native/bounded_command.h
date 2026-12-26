@@ -144,8 +144,8 @@ static char *tailadb_capture_prepared(char *const argv[], size_t limit, int time
   return text;
 }
 
-static char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
-                             const volatile sig_atomic_t *cancelled) {
+static inline char *tailadb_capture(char *const argv[], size_t limit, int timeout_ms,
+                                    const volatile sig_atomic_t *cancelled) {
   return tailadb_capture_prepared(argv, limit, timeout_ms, cancelled, NULL);
 }
 

@@ -34,6 +34,42 @@ class BackendStateTest {
     }
 
     @Test
+    fun peerRecordsReplaceTheWholeListAndItsEffectivePermission() {
+        fun status(vararg records: String) = requireNotNull(NativeResult.parse(
+            sequenceOf("TAILADB\tLISTENING\t$listening") + records.asSequence().map { "TAILADB\t$it" },
+        ).backend)
+        val pending = "PEER\t100.64.0.3\tPENDING"
+        val mixed = "PEER\t100.64.0.2,100.64.0.3\tSHELL"
+        val remaining = "PEER\t100.64.0.2\tROOT"
+        assertEquals("100.64.0.3", status(pending).singlePeer)
+        assertEquals("PENDING", status(pending).peerAccess)
+        val active = status(pending, mixed)
+        assertEquals(listOf("100.64.0.2", "100.64.0.3"), active.peers)
+        assertNull(active.singlePeer)
+        assertEquals("SHELL", active.peerAccess)
+        assertEquals(address, active.copyableEndpoint(10, true))
+        assertEquals("100.64.0.2", status(mixed, remaining).singlePeer)
+        assertEquals("ROOT", status(mixed, remaining).peerAccess)
+        val closed = status(mixed, remaining, "PEER_CLOSED\t")
+        assertTrue(closed.peers.isEmpty())
+        assertNull(closed.singlePeer)
+        assertEquals("", closed.peerAccess)
+    }
+
+    @Test
+    fun peerListsNeverBecomeIndividualGrants() {
+        val all = (1..8).joinToString(",") { "100.127.255.$it" }
+        val active = BackendStatus("LISTENING", listening, all, "ROOT")
+        assertEquals(8, active.peers.size)
+        assertNull(active.singlePeer)
+        assertNull(AuthorizedHosts.parse("", "").change(all, rootAccess = true, grant = true))
+        for (invalid in listOf("$all,100.64.0.9", "100.64.0.2,", "100.64.0.2,192.168.0.1", "100.64.256.1")) {
+            assertTrue(active.copy(peer = invalid).peers.isEmpty())
+        }
+        assertTrue(active.copy(code = "STOPPED").peers.isEmpty())
+    }
+
+    @Test
     fun waitingOverridesEarlierSuccessfulCheck() {
         for ((code, result) in mapOf(
             "WAITING_MULTIPLE_TAILSCALE" to "MULTIPLE",

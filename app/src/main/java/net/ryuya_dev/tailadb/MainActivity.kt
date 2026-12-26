@@ -360,7 +360,7 @@ class MainActivity : AppCompatActivity() {
             OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
                 if (!renderingAccess) {
                     if (checked) {
-                        val peer = State.backend(this).peer
+                        val peer = State.backend(this).singlePeer ?: return@OnCheckedChangeListener
                         confirmRootAccess(peer) { setHostAccess(peer, "allowed_hosts", true) }
                     } else {
                         setCurrentPeerAccess("allowed_hosts", false)
@@ -675,8 +675,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setCurrentPeerAccess(preference: String, allowed: Boolean) {
-        val peer = State.backend(this).peer
-        if (TextCompatibility.isBlank(peer)) return
+        val peer = State.backend(this).singlePeer ?: return
         setHostAccess(peer, preference, allowed)
     }
 
@@ -758,6 +757,40 @@ class MainActivity : AppCompatActivity() {
             content.addView(shell, LayoutParams(-1, -2))
             content.addView(rootAccess, LayoutParams(-1, -2))
         }
+    }
+
+    private fun renderPeerAccess(status: BackendStatus, hosts: AuthorizedHosts, enabled: Boolean) {
+        val peer = status.singlePeer
+        val shellAllowed = peer != null && peer in hosts.shell
+        val rootAllowed = peer != null && peer in hosts.root
+        val access = when (status.peerAccess) {
+            "ROOT" -> R.string.root_enabled
+            "SHELL" -> R.string.shell_only
+            "PENDING" -> R.string.shell_pending
+            else -> when {
+                rootAllowed -> R.string.root_enabled
+                shellAllowed -> R.string.shell_only
+                else -> R.string.shell_pending
+            }
+        }
+        val multiple = status.peers.size > 1
+        peerState!!.text = when {
+            multiple -> buildString {
+                appendLine(status.peers.joinToString("\n"))
+                appendLine(getString(access))
+                append(getString(R.string.settings)).append(" → ").append(getString(R.string.authorized_hosts))
+            }
+            peer != null -> "$peer  ·  ${getString(access)}"
+            else -> "—"
+        }
+        renderingAccess = true
+        shellToggle!!.isChecked = shellAllowed
+        rootToggle!!.isChecked = rootAllowed
+        renderingAccess = false
+        shellToggle!!.visibility = if (multiple) View.GONE else View.VISIBLE
+        rootToggle!!.visibility = if (multiple) View.GONE else View.VISIBLE
+        shellToggle!!.isEnabled = peer != null && enabled
+        rootToggle!!.isEnabled = peer != null && enabled
     }
 
     private fun renderAuthorizedHosts(hosts: AuthorizedHosts, enabled: Boolean) {
@@ -1025,27 +1058,8 @@ class MainActivity : AppCompatActivity() {
         port!!.isEnabled = !busy && !started
         requirePairedKey.isEnabled = !busy && !started
         renderVpnCandidates(backend, selected, !busy, ::labelFor)
-        val peer = TailService.updatingPeer ?: backend.peer
         val hosts = authorizedHosts()
-        val shellAllowed = peer in hosts.shell
-        val peerAllowed = peer in hosts.root
-        peerState!!.setText(
-            if (TextCompatibility.isBlank(peer)) "—"
-            else
-                (peer +
-                    "  ·  " +
-                    getString(
-                        if (peerAllowed) R.string.root_enabled
-                        else if (shellAllowed) R.string.shell_only else R.string.shell_pending,
-                    )),
-        )
-        renderingAccess = true
-        shellToggle!!.setChecked(shellAllowed)
-        rootToggle!!.setChecked(peerAllowed)
-        renderingAccess = false
-        val havePeer = !TextCompatibility.isBlank(peer)
-        shellToggle!!.isEnabled = havePeer && !busy
-        rootToggle!!.isEnabled = havePeer && !busy
+        renderPeerAccess(TailService.updatingPeer ?: backend, hosts, !busy)
         renderAuthorizedHosts(hosts, !busy)
         vpnUser!!.text = labelFor(selected)
         vpnUser!!.isEnabled = !busy

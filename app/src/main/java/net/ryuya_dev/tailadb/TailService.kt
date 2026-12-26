@@ -56,8 +56,11 @@ internal data class NativeResult(
                     "DAEMON_CHECK" -> diagnostic = State.parseDaemonCheck(detail)
                     "WIRELESS_ADB" -> wirelessAdb = WirelessAdbState.parse(detail)
                     "PEER", "PEER_CLOSED" -> if (status?.code == "LISTENING") {
-                        val peer = if (code == "PEER") detail.substringBefore('\t') else ""
-                        status = status.copy(peer = peer)
+                        val record = if (code == "PEER") detail else ""
+                        status = status.copy(
+                            peer = record.substringBefore('\t'),
+                            peerAccess = record.substringAfter('\t', ""),
+                        )
                     }
                     else -> if (code == "ERROR_ROOT" || status?.code?.startsWith("ERROR_") != true) {
                         status = BackendStatus(code, detail)
@@ -110,7 +113,7 @@ class TailService : Service() {
         val running get() = commands.current != null
         val checking get() = commands.current == Command.DIAGNOSE
         val applyingAccess get() = commands.current == Command.APPLY_ACCESS
-        var updatingPeer: String? = null
+        internal var updatingPeer: BackendStatus? = null
             private set
 
         internal fun autoStart(context: Context, finished: () -> Unit) {
@@ -126,7 +129,7 @@ class TailService : Service() {
         private fun startCommand(context: Context, command: Command, finished: (() -> Unit)? = null) {
             val restart = command == Command.RESTART || command == Command.APPLY_ACCESS
             val previous = State.backend(context)
-            if (command == Command.APPLY_ACCESS) updatingPeer = previous.peer
+            if (command == Command.APPLY_ACCESS) updatingPeer = previous
             when {
                 command == Command.FORCE_START -> compatOverrideActive = true
                 restart -> compatOverrideActive = compatOverrideActive && canApplyAccess(context)

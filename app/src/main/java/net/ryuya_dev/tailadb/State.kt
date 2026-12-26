@@ -6,14 +6,29 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import kotlin.jvm.JvmStatic
 
-private val endpointPattern = Regex("""100\.(?:6[4-9]|[78][0-9]|9[0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{4,5}""")
+private val tailnetPattern = Regex("""100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}""")
 
-internal data class BackendStatus(val code: String, val detail: String = "", val peer: String = "") {
+internal fun isTailnetAddress(value: String) =
+    tailnetPattern.matches(value) && value.split('.').all { it.toInt() <= 255 }
+
+internal data class BackendStatus(
+    val code: String,
+    val detail: String = "",
+    val peer: String = "",
+    val peerAccess: String = "",
+) {
     val fields = detail.split('\t')
     val endpoint = if (code == "LISTENING") fields.first().takeIf {
-        endpointPattern.matches(it) && it.substringAfter(':').toInt() in 1024..65535 &&
-            it.substringBefore(':').split('.').all { part -> part.toInt() <= 255 }
+        val port = it.substringAfter(':', "")
+        isTailnetAddress(it.substringBefore(':')) && port.length in 4..5 &&
+            port.all { digit -> digit in '0'..'9' } && port.toInt() in 1024..65535
     } else null
+
+    // 複数の接続元を一括で許可したり、不正な一覧の一部だけを許可したりしない。
+    val peers = if (code == "LISTENING" && peer.isNotEmpty()) {
+        peer.split(',').takeIf { it.size <= 8 && it.all(::isTailnetAddress) }.orEmpty()
+    } else emptyList()
+    val singlePeer = peers.singleOrNull()
 
     fun matchesUser(user: Int) = code == "LISTENING" && fields.getOrNull(2) == user.toString()
 
@@ -87,7 +102,7 @@ object State {
         val staleDiagnostic = saved.getString("diagnostic_state", null) == "CHECKING"
         if (code != stored || staleDiagnostic) {
             val cleanup = saved.edit()
-            if (code != stored) cleanup.remove("state").remove("detail").remove("peer")
+            if (code != stored) cleanup.remove("state").remove("detail").remove("peer").remove("peer_access")
             if (staleDiagnostic) cleanup.remove("diagnostic_state")
             cleanup.apply()
         }
@@ -95,6 +110,7 @@ object State {
             code,
             if (code == "STOPPED") "" else saved.getString("detail", "").orEmpty(),
             if (code == "LISTENING") saved.getString("peer", "").orEmpty() else "",
+            if (code == "LISTENING") saved.getString("peer_access", "").orEmpty() else "",
         )
         currentStatus = initial
         return initial
@@ -109,13 +125,14 @@ object State {
             // 処理途中で終了しても前の接続先や一時状態を復元しない。
             if (!isTransient(previous.code) && previous.code != "STOPPED") {
                 prefs(context).edit().remove("state").remove("detail").remove("peer")
-                    .remove("peer_allowed").apply()
+                    .remove("peer_access").remove("peer_allowed").apply()
             }
         } else {
             prefs(context).edit()
                 .putString("state", status.code)
                 .putString("detail", status.detail.take(1000))
                 .putString("peer", if (status.code == "LISTENING") status.peer else "")
+                .putString("peer_access", if (status.code == "LISTENING") status.peerAccess else "")
                 .remove("peer_allowed").apply()
         }
         notifyChange(context)

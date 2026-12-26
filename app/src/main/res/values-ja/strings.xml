@@ -39,7 +39,7 @@
   <string name="copy">コマンドをコピー</string>
   <string name="copied">コピーしました</string>
   <string name="endpoint">Tailscaleに接続した端末から操作</string>
-  <string name="instructions">この端末のTailscaleを接続してからADBを開始し、パソコンで下のコマンドを実行します。新しいホストは、ここでshell接続を許可するまで未承認のままです。</string>
+  <string name="instructions">この端末でTailscaleに接続し、ADBを開始します。新しいホストを追加するときは他のホストを切断し、パソコンで下のコマンドを実行します。表示されたIPを確認してshell接続を許可し、もう一度コマンドを実行してください。</string>
   <string name="scope">Tail ADBの待受は、確認済みのTailscale VPNのインターフェースとIPだけに限定します。Androidのワイヤレスデバッグが無効でも利用できます。</string>
   <string name="wireless_adb">ワイヤレスデバッグ</string>
   <string name="wireless_adb_hint">Android標準のWi-Fi経由のADB接続です。有効にするときは端末でネットワークの許可を求められることがあります。</string>
@@ -75,7 +75,7 @@
   <string name="android_pairing_explanation">開発者向けオプションの「ワイヤレスデバッグ」でペア設定コードやQRコードを使えます。この接続はAndroidが管理します。</string>
   <string name="authorized_hosts_explanation">保存したTailscale IPごとに権限を管理します。shellをオフにするとrootも失効し、rootをオンにするとshellも有効になります。</string>
   <string name="no_authorized_hosts">許可済みホストはありません</string>
-  <string name="root_host_explanation">接続直後は必ずAndroidのshellユーザーです。suは、ここで明示的に許可した接続中のTailscale IPからだけ利用できます。許可の変更時は、このアプリ専用のADB待受を起動し直します。</string>
+  <string name="root_host_explanation">最大8接続まで同時に利用できます。接続直後は必ずAndroidのshellユーザーです。新しいshellでsuを使えるのは、接続中の全ホストにrootを許可した場合だけです。権限を変更すると待受が再起動し、すべての接続が切れます。</string>
   <string name="auto_start">自動起動</string>
   <string name="auto_start_explanation">Androidの起動完了後に一度だけTail ADBを開始します。rootを利用できない場合は権限を許可してから手動で開始してください。</string>
   <string name="tailscale_user">使用するTailscale VPN</string>

@@ -39,7 +39,7 @@
   <string name="copy">Copy command</string>
   <string name="copied">Command copied</string>
   <string name="endpoint">Connect from a Tailscale device</string>
-  <string name="instructions">Connect Tailscale on this phone first, then start ADB. Run the command below from your computer. A new host remains unauthorized until you allow shell access here.</string>
+  <string name="instructions">Connect this phone to Tailscale and start ADB. To add a new host, disconnect other hosts first. Run the command below, verify the IP shown here, allow shell access, then run the command again.</string>
   <string name="scope">Tail ADB listens only on the verified Tailscale VPN interface and address. It works with Android wireless debugging turned off.</string>
   <string name="wireless_adb">Wireless debugging</string>
   <string name="wireless_adb_hint">This controls Android’s built-in ADB connection over Wi-Fi. Android may ask you to approve the network on this device.</string>
@@ -59,7 +59,7 @@
   <string name="language">App language</string>
   <string name="system_language">System language</string>
   <string name="choose_language">Choose language</string>
-  <string name="connected_host">Current ADB host</string>
+  <string name="connected_host">Current ADB hosts</string>
   <string name="shell_access">Allow ADB shell</string>
   <string name="root_access">Allow root elevation</string>
   <string name="root_access_confirm_title">Allow root access?</string>
@@ -75,7 +75,7 @@
   <string name="android_pairing_explanation">Use a pairing code or QR code under Developer options → Wireless debugging. Android manages this separate connection.</string>
   <string name="authorized_hosts_explanation">Manage saved Tailscale IP permissions. Turning off shell also revokes root; turning on root also enables shell.</string>
   <string name="no_authorized_hosts">No authorized hosts</string>
-  <string name="root_host_explanation">Every connection starts as the Android shell user. The su command works only for a connected Tailscale IP explicitly allowed here. Changing access restarts this app’s private ADB listener.</string>
+  <string name="root_host_explanation">Up to 8 sessions can connect at once. Each starts as the Android shell user. A new shell can use su only if every connected host has root permission. Changing access restarts the listener and disconnects all hosts.</string>
   <string name="auto_start">Start automatically</string>
   <string name="auto_start_explanation">Start Tail ADB once after Android boots. If root is unavailable, start manually after granting permission.</string>
   <string name="tailscale_user">Tailscale VPN user</string>

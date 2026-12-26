@@ -75,9 +75,12 @@ int main(void) {
   struct control_message probe;
   struct authorization allow = {0};
   backend.active = true;
+  backend.peers[0] = inet_addr("100.64.0.12");
+  backend.peer_count = 1;
   health(listener, &address, &backend, &allow, ""); // 未登録の接続元には状態を返さない。
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
   backend.active = false;
+  backend.peer_count = 0;
   // テストでは VPN の代わりにループバックを使う。実際の許可リストは Tailscale 以外を拒否する。
   assert(!parse_authorization("127.0.0.1", &allow));
   allow.count = 1;
@@ -85,13 +88,19 @@ int main(void) {
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tREADY\t42\n");
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
   backend.active = true;
-  backend.peer = htonl(INADDR_LOOPBACK);
+  backend.peer_count = 1;
+  backend.peers[0] = htonl(INADDR_LOOPBACK);
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tCHECK_ADB_SERVER\t42\n");
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) == sizeof(probe));
   assert(probe.type == CONTROL_PROBE && probe.peer == 1);
   assert(backend.probe_deadline == backend.probe_sent_at + 5000);
-  backend.peer = inet_addr("100.64.0.12");
+  backend.peers[0] = inet_addr("100.64.0.12");
+  health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tREADY\t42\n");
+  while (backend.peer_count < MAX_SESSIONS)
+    backend.peers[backend.peer_count++] = inet_addr("100.64.0.13");
   health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tOTHER_HOST\t42\n");
+  backend.peers[MAX_SESSIONS - 1] = htonl(INADDR_LOOPBACK);
+  health(listener, &address, &backend, &allow, "TAILADB_HEALTH\t1\tCHECK_ADB_SERVER\t42\n");
   assert(recv(pair[1], &probe, sizeof(probe), MSG_DONTWAIT) < 0 && errno == EAGAIN);
   backend.probe_deadline = 0;
   maybe_probe_backend(&backend, backend.probe_sent_at + 4999, false);
@@ -152,7 +161,9 @@ int main(void) {
   memset(backend.token, 0x41, sizeof(backend.token));
   drop_backend(&backend);
   assert(backend.child == 0 && backend.listener == -1 && backend.control == -1 && !backend.active);
-  assert(!backend.peer && !backend.probe_sent_at && !backend.probe_deadline);
+  assert(!backend.peer_count && !backend.probe_sent_at && !backend.probe_deadline);
+  for (size_t i = 0; i < MAX_SESSIONS; i++)
+    assert(!backend.peers[i]);
   for (size_t i = 0; i < sizeof(backend.token); i++)
     assert(!backend.token[i]);
   assert(fcntl(listener, F_GETFD) < 0 && errno == EBADF);

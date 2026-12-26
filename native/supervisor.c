@@ -56,6 +56,7 @@
 #define TOKEN_BYTES 32
 #define MAX_REQUEST 4096
 #define MAX_ALLOWED 32
+#define MAX_SESSIONS 8
 #define MAX_VPN_CANDIDATES 8
 #define LOG_TAG "TailAdbSupervisor"
 #define ADBD_PATH "/apex/com.android.adbd/bin/adbd"
@@ -69,7 +70,8 @@ enum control_type {
   CONTROL_BROKER = 4,
   CONTROL_FAILURE = 5,
   CONTROL_PROBE = 6,
-  CONTROL_PONG = 7
+  CONTROL_PONG = 7,
+  CONTROL_PENDING = 8
 };
 
 struct control_message {
@@ -562,7 +564,7 @@ static int secure_listener(const struct vpn *v, int port) {
   }
   struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port)};
   inet_pton(AF_INET, v->ip, &a.sin_addr);
-  if (bind(fd, (struct sockaddr *)&a, sizeof(a)) || listen(fd, 4)) {
+  if (bind(fd, (struct sockaddr *)&a, sizeof(a)) || listen(fd, MAX_SESSIONS)) {
     close(fd);
     return -1;
   }
@@ -1178,18 +1180,115 @@ struct backend {
   pid_t child;
   int listener, control;
   struct vpn vpn;
-  uint32_t peer;
+  uint32_t peers[MAX_SESSIONS];
+  size_t peer_count;
+  uint32_t close_generation;
   uint8_t token[TOKEN_BYTES];
   bool active;
   int64_t probe_sent_at, probe_deadline;
 };
 
+static bool peer_already_connected(const struct backend *backend, uint32_t peer) {
+  for (size_t i = 0; i < backend->peer_count; i++)
+    if (backend->peers[i] == peer)
+      return true;
+  return false;
+}
+
+static bool all_peers_allowed(const struct backend *backend,
+                              const struct authorization *authorization) {
+  for (size_t i = 0; i < backend->peer_count; i++)
+    if (!host_allowed(authorization, backend->peers[i]))
+      return false;
+  return backend->peer_count > 0;
+}
+
+static bool broker_root_allowed(const struct backend *backend,
+                                const struct control_message *message,
+                                const struct authorization *root_authorization) {
+  // fork 時と今の接続集合が異なる場合、切断済みの接続元には昇格を認めない。
+  return message->peer == backend->close_generation &&
+         all_peers_allowed(backend, root_authorization);
+}
+
+static void record_backend_peers(const struct backend *backend,
+                                 const struct authorization *root_authorization) {
+  // 同じ IP の接続も個別に数え、表示するときだけ重複を除く。
+  char detail[MAX_SESSIONS * INET_ADDRSTRLEN + sizeof("\tSHELL")];
+  size_t used = 0;
+  for (size_t i = 0; i < backend->peer_count; i++) {
+    size_t first = 0;
+    while (first < i && backend->peers[first] != backend->peers[i])
+      first++;
+    if (first < i)
+      continue;
+    if (used)
+      detail[used++] = ',';
+    if (!inet_ntop(AF_INET, &backend->peers[i], detail + used, INET_ADDRSTRLEN))
+      return;
+    used += strlen(detail + used);
+  }
+  strcpy(detail + used, all_peers_allowed(backend, root_authorization) ? "\tROOT" : "\tSHELL");
+  record_state("PEER", detail);
+}
+
 static void clear_backend_peer(struct backend *backend) {
   backend->probe_sent_at = backend->probe_deadline = 0;
   backend->active = false;
-  backend->peer = 0;
+  backend->peer_count = 0;
+  backend->close_generation = 0;
+  memset(backend->peers, 0, sizeof(backend->peers));
   secure_zero(backend->token, sizeof(backend->token));
   record_state("PEER_CLOSED", "");
+}
+
+static bool handle_peer_message(struct backend *backend, const struct control_message *message,
+                                const struct authorization *shell_authorization,
+                                const struct authorization *root_authorization) {
+  switch (message->type) {
+  case CONTROL_CONNECTED:
+    if (backend->peer_count >= MAX_SESSIONS || !host_allowed(shell_authorization, message->peer) ||
+        (backend->active && !constant_equal(message->token, backend->token, TOKEN_BYTES)))
+      return false;
+    backend->peers[backend->peer_count++] = message->peer;
+    memcpy(backend->token, message->token, sizeof(backend->token));
+    backend->active = true;
+    record_backend_peers(backend, root_authorization);
+    return true;
+  case CONTROL_CLOSED:
+    for (size_t i = 0; i < backend->peer_count; i++) {
+      if (backend->peers[i] != message->peer)
+        continue;
+      backend->peer_count--;
+      memmove(&backend->peers[i], &backend->peers[i + 1],
+              (backend->peer_count - i) * sizeof(backend->peers[0]));
+      backend->peers[backend->peer_count] = 0;
+      if (!backend->peer_count) {
+        clear_backend_peer(backend);
+      } else {
+        backend->close_generation++;
+        record_backend_peers(backend, root_authorization);
+      }
+      break;
+    }
+    return true;
+  case CONTROL_PONG:
+    backend->probe_deadline = 0;
+    if (!message->peer && backend->active)
+      clear_backend_peer(backend);
+    return true;
+  case CONTROL_PENDING:
+    if (!backend->active) {
+      char detail[INET_ADDRSTRLEN + sizeof("\tPENDING")];
+      if (!inet_ntop(AF_INET, &message->peer, detail, INET_ADDRSTRLEN))
+        return false;
+      strcat(detail, "\tPENDING");
+      record_state("PEER", detail);
+    }
+    return true;
+  default:
+    return false;
+  }
 }
 
 static void maybe_probe_backend(struct backend *backend, int64_t now, bool active_tcp_probe) {
@@ -1242,10 +1341,11 @@ static void health_reply(int listener, struct backend *backend,
         host_allowed(allowed, peer.sin_addr.s_addr)) {
       if (backend->active)
         maybe_probe_backend(backend, tailadb_now_ms(), true);
-      const char *state = !backend->child                         ? "WAITING"
-                          : !backend->active                      ? "READY"
-                          : backend->peer == peer.sin_addr.s_addr ? "CHECK_ADB_SERVER"
-                                                                  : "OTHER_HOST";
+      const char *state = !backend->child ? "WAITING"
+                          : peer_already_connected(backend, peer.sin_addr.s_addr)
+                              ? "CHECK_ADB_SERVER"
+                          : backend->peer_count >= MAX_SESSIONS ? "OTHER_HOST"
+                                                                : "READY";
       char record[128];
       int size = snprintf(record, sizeof(record), "TAILADB_HEALTH\t1\t%s\t%ld\n", state,
                           (long)backend->child);
@@ -1753,46 +1853,19 @@ int main(int argc, char **argv) {
             header->cmsg_type == SCM_RIGHTS && header->cmsg_len == CMSG_LEN(sizeof(broker_client));
         if (valid_broker)
           memcpy(&broker_client, CMSG_DATA(header), sizeof(broker_client));
-        if (message.type == CONTROL_READY) {
-          if (header) {
-            stopped = 1;
-            record_state("ERROR_CONTROL", "");
-          }
-        } else if (message.type == CONTROL_CONNECTED) {
-          if (header) {
-            stopped = 1;
-            record_state("ERROR_CONTROL", "");
-            continue;
-          }
-          backend.peer = message.peer;
-          memcpy(backend.token, message.token, sizeof(backend.token));
-          backend.active = true;
-          tailadb_network_event(&recovery, tailadb_now_ms());
-          char peer[INET_ADDRSTRLEN] = {0};
-          inet_ntop(AF_INET, &backend.peer, peer, sizeof(peer));
-          char detail[64];
-          snprintf(detail, sizeof(detail), "%s\t%s", peer,
-                   host_allowed(&root_authorization, backend.peer)    ? "ROOT"
-                   : host_allowed(&shell_authorization, backend.peer) ? "SHELL"
-                                                                      : "PENDING");
-          record_state("PEER", detail);
-        } else if (message.type == CONTROL_CLOSED || message.type == CONTROL_PONG) {
-          if (header || (packet.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
-            stopped = 1;
-            record_state("ERROR_CONTROL", "");
-            continue;
-          }
-          backend.probe_deadline = 0;
-          if (message.type == CONTROL_CLOSED || (!message.peer && backend.active))
-            clear_backend_peer(&backend);
-        } else if (message.type == CONTROL_BROKER && valid_broker && backend.active &&
-                   constant_equal(message.token, backend.token, TOKEN_BYTES)) {
-          start_broker_session(broker_client, host_allowed(&root_authorization, backend.peer),
-                               backend.token);
+        if (valid_broker && backend.active &&
+            constant_equal(message.token, backend.token, TOKEN_BYTES)) {
+          bool root_allowed = broker_root_allowed(&backend, &message, &root_authorization);
+          start_broker_session(broker_client, root_allowed, backend.token);
           broker_client = -1;
-        } else {
+        } else if (header || (packet.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) ||
+                   (message.type != CONTROL_READY &&
+                    !handle_peer_message(&backend, &message, &shell_authorization,
+                                         &root_authorization))) {
           record_state("ERROR_CONTROL", "");
           stopped = 1;
+        } else if (message.type == CONTROL_CONNECTED) {
+          tailadb_network_event(&recovery, tailadb_now_ms());
         }
         if (broker_client >= 0)
           close(broker_client);

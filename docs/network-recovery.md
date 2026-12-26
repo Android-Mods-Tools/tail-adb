@@ -20,9 +20,9 @@ TAILADB_HEALTH<TAB>1<TAB>STATE<TAB>ADBD_PID<LF>
 
 | STATE | 意味 |
 | --- | --- |
-| READY | backendが存在し、現在のtransportは未接続 |
+| READY | backendが存在し、この送信元は未接続で、接続枠に空きがある |
 | CHECK_ADB_SERVER | 同じ送信元がtransportを使用中。PCで実際のADB応答を確認する |
-| OTHER_HOST | 別の送信元が単一transportを使用中。PCは接続を奪わない |
+| OTHER_HOST | 他の送信元が8枠すべてを使用中。PCは空きができるまで待つ |
 | WAITING | backendの準備待ち |
 
 読み取り専用であり、通知だけでPC側の再起動を決めません。送信は非ブロッキングで、1回のループで受け付ける接続数にも上限があります。秘密鍵、認可トークン、root権限、接続中ホストのIPは返しません。
