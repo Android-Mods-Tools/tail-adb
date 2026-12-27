@@ -45,20 +45,20 @@ static inline void tailadb_network_event(struct tailadb_recovery *state, int64_t
 static inline void tailadb_network_checked(struct tailadb_recovery *state, int64_t now,
                                            bool available, bool unchanged) {
   state->last_inspected = now;
-  unsigned attempt = state->waiting_attempts;
   if (available) {
+    static const int stable_ms[] = {15000, 30000, 60000, 120000, 240000, 300000};
     state->waiting_attempts = 0;
     if (!unchanged || state->network_dirty)
       state->stable_checks = 0;
-    else if (state->stable_checks < 2)
+    else if (state->stable_checks < sizeof(stable_ms) / sizeof(stable_ms[0]) - 1)
       state->stable_checks++;
-    state->inspect_at = now + (15000 << state->stable_checks);
+    state->inspect_at = now + stable_ms[state->stable_checks];
   } else {
+    static const int waiting_ms[] = {1000, 2000, 4000, 8000, 15000, 30000, 60000, 120000, 300000};
     state->stable_checks = 0;
-    if (state->waiting_attempts < 6)
+    state->inspect_at = now + waiting_ms[state->waiting_attempts];
+    if (state->waiting_attempts < sizeof(waiting_ms) / sizeof(waiting_ms[0]) - 1)
       state->waiting_attempts++;
-    int delay = attempt < 4 ? 1000 << attempt : attempt == 4 ? 15000 : attempt == 5 ? 30000 : 60000;
-    state->inspect_at = now + delay;
   }
   state->network_dirty = false;
 }
