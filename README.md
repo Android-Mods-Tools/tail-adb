@@ -1,6 +1,6 @@
 # Tail ADB
 
-日本語 · [English](README.en.md)
+日本語 · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Tail ADB は、root 化した Android 端末に **Tailscale 経由でのみ接続できる独立した ADB 待受**を作ります。Wi-Fi とモバイルデータのどちらでも使え、Android の「ワイヤレスデバッグ」はオフのままで構いません。
 
@@ -23,7 +23,7 @@ Xposed、LSPosed、Vector のスコープ設定は不要です。ブートロー
 すでに PC から ADB 接続できる場合は、次のコマンドでもインストール・更新できます。
 
 ```sh
-adb install -r TailAdb-0.2.39-release.apk
+adb install -r TailAdb-<version>-release.apk
 ```
 
 初回起動時に Tail ADB が root 権限を自動で要求します。拒否した場合は、エラー表示をタップすると「詳細」に許可手順が表示されます。root 管理アプリで Tail ADB を許可し、アプリに戻って「ADBを開始」を押してください。
@@ -112,7 +112,7 @@ Tailscale 専用のバインド、UID 2000 での shell 分離、許可ホスト
 
 - 「接続」→「選択したユーザーのTailscale接続を確認」で、別ユーザーだけの接続、未接続、確認失敗を区別できます。確認操作で接続先や権限は変わりません。複数の VPN 候補が表示された場合は使用するユーザーを確認し、同一ユーザーに複数ある場合は余分な VPN を切断してください。
 - 許可済みの PC から合計 8 セッションまで同時に接続できます。上限に達すると、次の接続は空きができるまで待機します。端末自身の Tailscale IP からの接続は拒否します。
-- 状態が安定すると VPN と画面の状態確認の間隔を延ばし、回線の変化を検出すると VPN の確認を早めます。同じ Tailscale 接続が有効なら、回線が切り替わっても待受を維持します。
+- 状態が安定している接続中・未接続時は、定期的な VPN・状態確認（`dumpsys`）の間隔を最大 5 分まで段階的に延ばして電池消費を抑えます。回線の変化を検出すると VPN の確認を早めます。同じ Tailscale 接続が有効なら、回線が切り替わっても待受を維持します。
 - 選択したユーザーの VPN を確認できなくなると待受を閉じ、間隔を空けて再試行します。接続を再確認できると待受を作り直します。通信断中に実行していたコマンドの継続は保証できません。
 
 ### PC 側の自動復旧（任意）
@@ -131,10 +131,22 @@ python3 tailadb_watch.py --device 100.64.0.10:5555
 
 状態確認用の TCP ポートは ADB ポートの次の番号です（`65535` の場合は `65534`）。Tailscale 経由で shell 許可済みのホストだけが読み取れます。このポートを開けなくても ADB は使えますが、PC 側の復旧コマンドは無効になります。
 
-## 表示と言語
+## 対応言語と外観
 
-- Material 3 の画面で「設定」→「Material You」をオンにすると、壁紙に合わせた配色（Dynamic Color）を使います。オフの場合や非対応端末では標準のブルーテーマになります。
-- 「設定」→「アプリの言語」で、端末の言語に従うか、Tail ADB だけ日本語または英語に設定できます。
+Tail ADB は全 10 言語に対応しています。**アプリ内の言語ピッカー**（「設定」→「アプリの言語」）と、Android 13 以降の **OS「アプリの言語」設定**（`android:localeConfig`）の両方から、端末の言語に従うか Tail ADB 単体の表示言語を切り替えられます。
+
+- 日本語（`ja`）
+- English（`en`）
+- 한국어（`ko`）
+- 简体中文（`zh-CN`）
+- 繁體中文（`zh-TW`）
+- Русский（`ru`）
+- Português (Brasil)（`pt-BR`）
+- Bahasa Indonesia（`id`）
+- Türkçe（`tr`）
+- Español（`es`）
+
+Material 3 の画面で「設定」→「Material You」をオンにすると、壁紙に合わせた配色（Dynamic Color）を使います。オフの場合や非対応端末では標準のブルーテーマになります。
 
 ## ライセンスと開発資料
 
@@ -142,6 +154,6 @@ Tail ADB は [MIT License](LICENSE) で公開しています。Tailscale 社の�
 
 「設定」→「ライセンス」では、このアプリとオープンソースライブラリを一覧で確認し、名前・ライセンス・ID で検索できます。各項目のライセンス本文と、該当する場合は帰属・通知を表示してコピーできます。依存ライブラリの情報は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にも掲載しています。
 
-リリース APK は R8 による最適化とリソース縮小を行い、ネイティブライブラリを `arm64-v8a`、言語リソースを日本語と英語に限定してサイズを抑えています。
+リリース APK は R8 による最適化とリソース縮小を行い、ネイティブライブラリを `arm64-v8a`、言語リソースを対応 10 言語（`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`）に限定してサイズを抑えています。
 
 [開発者向けガイド](docs/development.md) · [ビルド環境](docs/build-environment.md) · [ソースの書式](docs/source-style.md)

@@ -1,14 +1,14 @@
 # Tail ADB
 
-[日本語](README.md) · English
+[日本語](README.md) · English · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
-Tail ADB creates **an independent ADB listener reachable only over Tailscale** on a rooted Android device. It works over Wi-Fi or mobile data with Android’s **Wireless debugging** turned off.
+Tail ADB creates **an independent ADB listener reachable only over Tailscale** on a rooted Android device. It works over Wi-Fi or mobile data with Android's **Wireless debugging** turned off.
 
-Tail ADB verifies the selected Android user’s Tailscale VPN and binds its listener to that interface and the device’s Tailscale IPv4 address. This keeps the listener off the LAN.
+Tail ADB verifies the selected Android user's Tailscale VPN and binds its listener to that interface and the device's Tailscale IPv4 address. This keeps the listener off the LAN.
 
 ## Requirements
 
-- **Android 11 (API 30) through Android 18+ (API 38+), ARM64 (`arm64-v8a`) only**. Tail ADB checks the device’s ADB daemon and authentication library for compatibility at startup.
+- **Android 11 (API 30) through Android 18+ (API 38+), ARM64 (`arm64-v8a`) only**. Tail ADB checks the device's ADB daemon and authentication library for compatibility at startup.
 - KernelSU with `su --ksu-no-new-privs` support to prevent privilege re-escalation. Device testing used version codes `32664` and `32680`.
 - Tailscale installed on both the Android device and PC, with the device reachable from the PC in the same tailnet.
 - Android Platform Tools (`adb`) on the PC.
@@ -23,7 +23,7 @@ No Xposed, LSPosed, or Vector scopes are required. Tail ADB does not unlock the 
 If you already have an ADB connection from your PC, you can also use the command below to install or update the app.
 
 ```sh
-adb install -r TailAdb-0.2.39-release.apk
+adb install -r TailAdb-<version>-release.apk
 ```
 
 Tail ADB requests root access automatically on first launch. If you deny the request, tap the error to see instructions under **Details**. Grant Tail ADB root access in your root manager, return to the app, and tap **Start ADB**.
@@ -39,13 +39,13 @@ Tail ADB requests root access automatically on first launch. If you deny the req
 adb connect 100.64.0.10:5555
 ```
 
-Tail ADB immediately closes connections from unapproved hosts. When no other host is connected, the app shows the PC’s Tailscale IP and **waiting for shell approval**. Verify the IP, enable **Allow ADB shell**, then repeat the command after the listener restarts. To add another PC, disconnect the active hosts first so the new IP can appear.
+Tail ADB immediately closes connections from unapproved hosts. When no other host is connected, the app shows the PC's Tailscale IP and **waiting for shell approval**. Verify the IP, enable **Allow ADB shell**, then repeat the command after the listener restarts. To add another PC, disconnect the active hosts first so the new IP can appear.
 
-The listener stays active without a persistent notification when you close the app’s UI. Tap **Stop** to shut it down.
+The listener stays active without a persistent notification when you close the app's UI. Tap **Stop** to shut it down.
 
 ## Host permissions and authentication
 
-Granting root to Tail ADB does not grant shell access to unapproved hosts. Every ADB session starts as Android’s `shell` user (UID 2000), even on a PC approved for root elevation.
+Granting root to Tail ADB does not grant shell access to unapproved hosts. Every ADB session starts as Android's `shell` user (UID 2000), even on a PC approved for root elevation.
 
 ```text
 uid=2000(shell) ... context=u:r:shell:s0
@@ -53,7 +53,7 @@ uid=2000(shell) ... context=u:r:shell:s0
 
 Network operations inside ADB shell run in a separate network namespace, isolated from regular app traffic.
 
-Review and change permissions for each source Tailscale IP under **Settings → Authorized hosts**. Changing permissions restarts the listener and disconnects all hosts. **A new shell can use `su` only if every connected host has root permission.** If a shell-only host disconnects, open a new shell to use the updated permissions.
+Review and change permissions for each source Tailscale IP under **Settings → Authorized hosts**. You can register up to 32 hosts. Changing permissions restarts the listener and disconnects all hosts. **A new shell can use `su` only if every connected host has root permission.** If a shell-only host disconnects, open a new shell to use the updated permissions.
 
 | Action | Result |
 | --- | --- |
@@ -67,7 +67,7 @@ To pair using a code or QR code, go to **Diagnostics → Open Android settings**
 
 ## Android wireless debugging
 
-To save battery, Tail ADB turns off Android wireless debugging once when its listener starts or resumes. **This disconnects Android’s built-in Wi-Fi ADB sessions.** To keep both running, turn off automatic disabling in **Settings** before starting Tail ADB. Changing this preference restarts an active listener. After updating from an earlier version, stop and start the existing listener once.
+To save battery, Tail ADB turns off Android wireless debugging once when its listener starts or resumes. **This disconnects Android's built-in Wi-Fi ADB sessions.** To keep both running, turn off automatic disabling in **Settings** before starting Tail ADB. Changing this preference restarts an active listener. After updating from an earlier version, stop and start the existing listener once.
 
 Use **Connection → Wireless debugging** to check the setting or turn it on or off. If you turn it on manually, Tail ADB leaves it on during the same listening session. With automatic disabling enabled, the next listener restart or recovery after a Tailscale disconnection turns it off again. Stopping or disconnecting Tail ADB never turns it back on.
 
@@ -87,7 +87,7 @@ At startup, Tail ADB checks the active Mainline or factory ADB daemon (`adbd`) t
 
 ### What allows a normal start
 
-Tail ADB gives priority to a fixed profile when both SHA-256 hashes and the device’s API level match. Verified examples include the [arrows We2 Plus M08](docs/compatibility/arrows-m08.md) on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) and Mainline ADB `373041180` and `373041560` on the SM-S948Q running Android 17.
+Tail ADB gives priority to a fixed profile when both SHA-256 hashes and the device's API level match. Verified examples include the [arrows We2 Plus M08](docs/compatibility/arrows-m08.md) on Android 16 (`W1VH36H.80-34-2-2-1-12-4`) and Mainline ADB `373041180` and `373041560` on the SM-S948Q running Android 17.
 
 If the pair is unregistered or the API level falls outside its profile, Tail ADB runs the same two checks on API 30 and later, including API 38+.
 
@@ -98,7 +98,7 @@ If the pair is unregistered or the API level falls outside its profile, Tail ADB
 
 ### Framework notifications on newer ADB versions
 
-On releases such as Android 17.2, Canary, and Android 18 Beta 1, `libadbd_auth.so` exports `adbd_auth_send_message`. Tail ADB’s `libtailadb_policy.so` intercepts both global and weak references to this function. In the isolated listener, it checks the calling process, the authentication context, and whether the data pointer is consistent with the length, then discards the one-way framework notification. This keeps Tail ADB’s custom authentication context out of the real `libadbd_auth.so`. [Compatibility and device testing (Japanese)](docs/compatibility/android17.md)
+On releases such as Android 17.2, Canary, and Android 18 Beta 1, `libadbd_auth.so` exports `adbd_auth_send_message`. Tail ADB's `libtailadb_policy.so` intercepts both global and weak references to this function. In the isolated listener, it checks the calling process, the authentication context, and whether the data pointer is consistent with the length, then discards the one-way framework notification. This keeps Tail ADB's custom authentication context out of the real `libadbd_auth.so`. [Compatibility and device testing (Japanese)](docs/compatibility/android17.md)
 
 ### Start ignoring warning
 
@@ -110,10 +110,10 @@ Tailscale-only binding, UID 2000 shell isolation, and host restrictions remain i
 
 **Settings → Start automatically** defaults to on and preserves a saved off setting. When enabled, Tail ADB attempts to start with the saved settings and permissions after a normal boot or soft reboot. If root is unavailable, it displays an error and stops without repeatedly requesting access in the background.
 
-- **Connection → Check selected user’s Tailscale connection** distinguishes a connection under another user only, no connection, and a failed check. It leaves the destination and permissions unchanged. If multiple VPN candidates appear, check the selected user. Disconnect extra VPNs if several belong to that user.
-- Approved hosts can use up to eight concurrent ADB sessions. Additional connections wait for a free slot. Connections from the phone’s own Tailscale IP are rejected.
-- While the state is stable, Tail ADB checks the VPN and refreshes the UI less often. Network changes trigger an earlier VPN check. The listener stays active across network changes as long as the same Tailscale connection remains valid.
-- If Tail ADB can no longer verify the selected user’s VPN, it closes the listener and retries at increasing intervals. It recreates the listener once it verifies the connection again. Commands running during an outage may be interrupted.
+- **Connection → Check selected user's Tailscale connection** distinguishes a connection under another user only, no connection, and a failed check. It leaves the destination and permissions unchanged. If multiple VPN candidates appear, check the selected user. Disconnect extra VPNs if several belong to that user.
+- Approved hosts can use up to eight concurrent ADB sessions. Additional connections wait for a free slot. Connections from the phone's own Tailscale IP are rejected.
+- While connected or disconnected in a stable state, Tail ADB backs off periodic VPN and status checks (`dumpsys`) up to 5 minutes to save battery. Network changes trigger an earlier VPN check. The listener stays active across network changes as long as the same Tailscale connection remains valid.
+- If Tail ADB can no longer verify the selected user's VPN, it closes the listener and retries at increasing intervals. It recreates the listener once it verifies the connection again. Commands running during an outage may be interrupted.
 
 ### Optional PC-side recovery
 
@@ -131,10 +131,22 @@ The script starts a dedicated local ADB server and displays the `adb -P <port> -
 
 The status TCP port is one above the ADB port, or `65534` when ADB uses `65535`. Only shell-approved hosts can read it over Tailscale. If this port cannot be opened, ADB remains available but the PC recovery command is disabled.
 
-## Appearance and language
+## Supported languages and appearance
 
-- Enable **Settings → Material You** to match the Material 3 interface to your wallpaper using Dynamic Color. The app uses its standard blue theme when the switch is off or the device lacks support.
-- Under **Settings → App language**, follow the system language or choose Japanese or English for Tail ADB alone.
+Tail ADB supports all 10 languages. You can follow the system language or choose a language for Tail ADB alone using **both the in-app language picker** (**Settings → App language**) and **Android 13+ OS per-app language settings** (`android:localeConfig`):
+
+- 日本語 (`ja`)
+- English (`en`)
+- 한국어 (`ko`)
+- 简体中文 (`zh-CN`)
+- 繁體中文 (`zh-TW`)
+- Русский (`ru`)
+- Português (Brasil) (`pt-BR`)
+- Bahasa Indonesia (`id`)
+- Türkçe (`tr`)
+- Español (`es`)
+
+Enable **Settings → Material You** to match the Material 3 interface to your wallpaper using Dynamic Color. The app uses its standard blue theme when the switch is off or the device lacks support.
 
 ## Licenses and development
 
@@ -142,6 +154,6 @@ Tail ADB is released under the [MIT License](LICENSE). It is not an official Tai
 
 **Settings → Licenses** lists this app and its open-source libraries together. Search by name, license, or ID, then open an entry to view and copy the license text and any attribution notices. Dependency information is also available in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-To reduce APK size, release builds use R8 optimization and resource shrinking, include native libraries only for `arm64-v8a`, and limit localized resources to Japanese and English.
+To reduce APK size, release builds use R8 optimization and resource shrinking, include native libraries only for `arm64-v8a`, and keep only the 10 supported locales (`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`).
 
 [Developer guide (Japanese)](docs/development.md) · [Build environment](docs/build-environment.md) · [Source style (Japanese)](docs/source-style.md)
