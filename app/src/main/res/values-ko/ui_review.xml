@@ -1,0 +1,5 @@
+<resources>
+    <string name="root_details_guidance">root 관리 앱에서 Tail ADB의 root 권한을 허용한 뒤 여기로 돌아와 ADB를 다시 시작하세요.</string>
+    <string name="license_reader_back">뒤로</string>
+    <string name="license_reader_error">라이선스 문서를 불러올 수 없습니다.</string>
+</resources>

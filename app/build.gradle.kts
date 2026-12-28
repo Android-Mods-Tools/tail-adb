@@ -25,16 +25,16 @@ android {
         applicationId = "net.ryuya_dev.tailadb"
         minSdk = 30
         targetSdk = 37
-        versionCode = 42
-        versionName = "0.2.40"
+        versionCode = 43
+        versionName = "0.2.41"
         ndk {
             // 64bit arm64-v8a 実機専用のため x86_64 バイナリを除外して APK を軽量化
             abiFilters += "arm64-v8a"
         }
     }
     androidResources {
-        // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
-        localeFilters += listOf("en", "ja")
+        // 対応ロケール（英語・日本語・韓国語・中国語（簡体字））のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja", "ko", "zh-rCN")
     }
     dependenciesInfo {
         // Play ストア向け依存メタデータを APK / Bundle に含めない

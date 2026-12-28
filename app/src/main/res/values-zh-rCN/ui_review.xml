@@ -1,0 +1,5 @@
+<resources>
+    <string name="root_details_guidance">请在您的 root 管理应用中允许 Tail ADB 获取 root 权限，然后返回此处重新启动 ADB。</string>
+    <string name="license_reader_back">返回</string>
+    <string name="license_reader_error">无法加载许可文档。</string>
+</resources>

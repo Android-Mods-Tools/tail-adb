@@ -534,8 +534,8 @@ class MainActivity : AppCompatActivity() {
                 R.string.language,
                 Runnable {
                     val labels =
-                        arrayOf<String?>(getString(R.string.system_language), "English", "日本語")
-                    val tags = arrayOf<String?>("", "en", "ja")
+                        arrayOf<String?>(getString(R.string.system_language), "English", "日本語", "简体中文", "한국어")
+                    val tags = arrayOf<String?>("", "en", "ja", "zh-CN", "ko")
                     MaterialAlertDialogBuilder(this)
                         .setTitle(R.string.choose_language)
                         .setItems(
