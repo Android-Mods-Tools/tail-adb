@@ -533,18 +533,20 @@ class MainActivity : AppCompatActivity() {
             button(
                 R.string.language,
                 Runnable {
-                    val labels =
-                        arrayOf<String?>(getString(R.string.system_language), "English", "日本語", "简体中文", "한국어")
-                    val tags = arrayOf<String?>("", "en", "ja", "zh-CN", "ko")
+                    val labels = AppLanguages.buildLabels(getString(R.string.system_language))
+                    val currentIndex =
+                        AppLanguages.selectedIndex(
+                            AppCompatDelegate.getApplicationLocales().toLanguageTags(),
+                        )
                     MaterialAlertDialogBuilder(this)
                         .setTitle(R.string.choose_language)
-                        .setItems(
+                        .setSingleChoiceItems(
                             labels,
-                            android.content.DialogInterface.OnClickListener {
-                                d: DialogInterface?,
-                                n: Int ->
+                            currentIndex,
+                            DialogInterface.OnClickListener { dialog: DialogInterface?, index: Int ->
+                                dialog?.dismiss()
                                 AppCompatDelegate.setApplicationLocales(
-                                    LocaleListCompat.forLanguageTags(tags[n].orEmpty()),
+                                    LocaleListCompat.forLanguageTags(AppLanguages.tagForIndex(index)),
                                 )
                             },
                         )
@@ -1300,5 +1302,77 @@ class MainActivity : AppCompatActivity() {
         private var nextRootCheckAt = 0L
         private val candidateIp = Regex("""100\.(?:6[4-9]|[78][0-9]|9[0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}""")
         private val candidateInterface = Regex("[A-Za-z0-9_.-]{1,15}")
+    }
+}
+
+/**
+ * アプリ内言語ピッカーで提供するロケール定義と、現在の言語タグの照合ロジック。
+ */
+internal object AppLanguages {
+    /** システム既定を除く 10 言語の (BCP 47 タグ, ネイティブ表記) 一覧。 */
+    val entries: List<Pair<String, String>> =
+        listOf(
+            "en" to "English",
+            "ja" to "日本語",
+            "ko" to "한국어",
+            "zh-CN" to "简体中文",
+            "zh-TW" to "繁體中文",
+            "ru" to "Русский",
+            "pt-BR" to "Português (Brasil)",
+            "id" to "Bahasa Indonesia",
+            "tr" to "Türkçe",
+            "es" to "Español",
+        )
+
+    /**
+     * 先頭にシステム既定を置いたピッカー選択肢配列（ラベル一覧）を構築する。
+     */
+    fun buildLabels(systemLanguageLabel: String): Array<String> =
+        Array(entries.size + 1) { index ->
+            if (index == 0) systemLanguageLabel else entries[index - 1].second
+        }
+
+    /**
+     * ピッカーの選択インデックスに対応する BCP 47 言語タグ（0 はシステム既定の空文字）を返す。
+     */
+    fun tagForIndex(index: Int): String =
+        if (index in 1..entries.size) entries[index - 1].first else ""
+
+    /**
+     * [AppCompatDelegate.getApplicationLocales] の `toLanguageTags()` 文字列から
+     * ピッカーの選択インデックス（0 はシステム既定）を判定する。
+     * インドネシア語は BCP 47 の `"id"` と Java/Android 旧コードの `"in"` の両方に対応する。
+     */
+    fun selectedIndex(languageTags: String?): Int {
+        val primary =
+            languageTags
+                ?.split(',')
+                ?.firstOrNull()
+                ?.trim()
+                ?.replace('_', '-')
+                ?.lowercase(java.util.Locale.ROOT)
+                .orEmpty()
+        if (primary.isEmpty()) return 0
+        val parts = primary.split('-')
+        val canonicalTag =
+            when (parts[0]) {
+                "en" -> "en"
+                "ja" -> "ja"
+                "ko" -> "ko"
+                "zh" -> {
+                    val isTraditional =
+                        parts.any { it == "tw" || it == "hk" || it == "mo" || it == "hant" }
+                    if (isTraditional) "zh-TW" else "zh-CN"
+                }
+                "ru" -> "ru"
+                "pt" -> "pt-BR"
+                // インドネシア語は "id" と旧ロケールコード "in" の両方を受け付ける。
+                "id", "in" -> "id"
+                "tr" -> "tr"
+                "es" -> "es"
+                else -> return 0
+            }
+        val entryIndex = entries.indexOfFirst { it.first == canonicalTag }
+        return if (entryIndex >= 0) entryIndex + 1 else 0
     }
 }
