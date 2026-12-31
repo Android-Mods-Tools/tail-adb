@@ -165,3 +165,9 @@ Tail ADB は [MIT License](LICENSE) で公開しています。Tailscale 社の�
 リリース APK は R8 による最適化とリソース縮小を行い、ネイティブライブラリを `arm64-v8a`、言語リソースを対応 10 言語（`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`）に限定してサイズを抑えています。
 
 [開発者向けガイド](docs/development.md) · [ビルド環境](docs/build-environment.md) · [ソースの書式](docs/source-style.md)
+
+## 開発を応援する
+
+このプロジェクトが役に立ったら、[GitHub Sponsors](https://github.com/sponsors/ryuya0124) で開発を応援していただけるとうれしいです。
+
+[![開発を応援する](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

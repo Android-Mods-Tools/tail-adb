@@ -165,3 +165,9 @@ Tail ADB is released under the [MIT License](LICENSE). It is not an official Tai
 To reduce APK size, release builds use R8 optimization and resource shrinking, include native libraries only for `arm64-v8a`, and keep only the 10 supported locales (`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`).
 
 [Developer guide (Japanese)](docs/development.md) · [Build environment](docs/build-environment.md) · [Source style (Japanese)](docs/source-style.md)
+
+## Support development
+
+If this project helps you, consider supporting my work on [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Support development](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

@@ -165,3 +165,9 @@ Tail ADB [MIT License](../LICENSE) ile yayınlanır ve resmi bir Tailscale uygul
 APK boyutunu küçültmek için yayın derlemeleri R8 optimizasyonu ve kaynak küçültme uygular, yalnızca `arm64-v8a` yerel kütüphanelerini içerir ve yalnızca desteklenen 10 dili (`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`) korur.
 
 [Geliştirici kılavuzu (Japonca)](development.md) · [Derleme ortamı](build-environment.md) · [Kod stili (Japonca)](source-style.md)
+
+## Geliştirmeye destek olun
+
+Bu projeyi yararlı bulduysanız çalışmalarıma [GitHub Sponsors](https://github.com/sponsors/ryuya0124) üzerinden destek olabilirsiniz.
+
+[![Geliştirmeye destek olun](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

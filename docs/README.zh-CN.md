@@ -165,3 +165,9 @@ Tail ADB 基于 [MIT License](../LICENSE) 发布，并非 Tailscale 官方应用
 发布版 APK 启用 R8 优化与资源缩减，仅包含 `arm64-v8a` 原生库，并仅保留支持的 10 种语言资源（`en`、`ja`、`ko`、`zh-rCN`、`zh-rTW`、`ru`、`pt-rBR`、`in`、`tr`、`es`）以减小体积。
 
 [开发者指南（日语）](development.md) · [构建环境](build-environment.md) · [代码规范（日语）](source-style.md)
+
+## 支持开发
+
+如果这个项目对你有帮助，欢迎通过 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的开发工作。
+
+[![支持开发](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

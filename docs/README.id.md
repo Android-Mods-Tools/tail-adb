@@ -165,3 +165,9 @@ Tail ADB dirilis di bawah [MIT License](../LICENSE) dan bukan aplikasi resmi Tai
 Untuk memperkecil ukuran APK, build rilis menerapkan optimasi dan pengecilan sumber daya R8, hanya menyertakan pustaka native `arm64-v8a`, dan hanya mempertahankan 10 lokal yang didukung (`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`).
 
 [Panduan pengembang (Jepang)](development.md) · [Lingkungan build](build-environment.md) · [Gaya kode (Jepang)](source-style.md)
+
+## Dukung pengembangan
+
+Jika proyek ini bermanfaat bagi Anda, Anda bisa mendukung pengembangannya melalui [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Dukung pengembangan](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
