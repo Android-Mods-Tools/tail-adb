@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">Aktifkan proses debug nirkabel</string>
   <string name="wireless_adb_disable">Nonaktifkan proses debug nirkabel</string>
   <string name="wireless_adb_check">Periksa status</string>
+  <string name="idle_guard_title">Hemat baterai saat ADB tidak digunakan</string>
+  <string name="idle_guard_description">Jika PC terus terhubung ke ADB melalui jaringan, baterai perangkat Android bisa lebih cepat habis meski dalam mode siaga. Untuk menghemat baterai, instal ADB Idle Guard di PC. Alat ini otomatis memutus koneksi hanya saat ADB tidak digunakan dan menyambungkannya kembali saat Anda menjalankan perintah adb berikutnya. Gunakan adb seperti biasa.\nMendukung macOS, Debian, Ubuntu, dan Windows.</string>
+  <string name="idle_guard_open">Buka ADB Idle Guard</string>
+  <string name="idle_guard_copy">Salin tautan</string>
+  <string name="idle_guard_copied">Tautan ADB Idle Guard disalin</string>
   <string name="auto_disable_wireless_adb">Nonaktifkan proses debug nirkabel secara otomatis saat Tail ADB siap</string>
   <string name="auto_disable_wireless_adb_explanation">Untuk menghemat baterai, Tail ADB mematikannya sekali saat listener dimulai atau dilanjutkan. Anda dapat menyalakannya kembali di Koneksi. Menghentikan Tail ADB membiarkannya apa adanya. Mengubah pengaturan ini memulai ulang listener yang aktif.</string>
   <string name="root_hint">Akses root diperlukan untuk memulai proses ADB terisolasi. Izin diminta secara otomatis saat aplikasi dibuka.</string>

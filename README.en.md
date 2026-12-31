@@ -43,6 +43,14 @@ Tail ADB immediately closes connections from unapproved hosts. When no other hos
 
 The listener stays active without a persistent notification when you close the app's UI. Tap **Stop** to shut it down.
 
+### Save battery when ADB is idle (recommended)
+
+If you leave your PC connected to an Android device over network ADB, the PC may keep sending traffic even when you’re not using ADB. This is especially common on Windows and can keep the device awake, draining its battery.
+
+Install [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) on your PC (macOS, Debian, Ubuntu, or Windows) and keep using your usual `adb` commands. It saves battery by automatically disconnecting only when ADB is idle and reconnecting the next time you run a command.
+
+On your phone, tap **Connection → Copy link** in Tail ADB to copy the GitHub link and send it to your PC.
+
 ## Host permissions and authentication
 
 Granting root to Tail ADB does not grant shell access to unapproved hosts. Every ADB session starts as Android's `shell` user (UID 2000), even on a PC approved for root elevation.

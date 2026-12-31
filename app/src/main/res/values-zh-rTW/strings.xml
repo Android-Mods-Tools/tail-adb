@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">啟用無線偵錯</string>
   <string name="wireless_adb_disable">停用無線偵錯</string>
   <string name="wireless_adb_check">檢查狀態</string>
+  <string name="idle_guard_title">在電腦上減少裝置的待機耗電</string>
+  <string name="idle_guard_description">如果電腦一直透過網路連線至 ADB，Android 裝置即使在待機時也可能耗電較快。在電腦上安裝 ADB Idle Guard 後，它只會在 ADB 閒置時自動中斷連線，下次執行 adb 指令時會自動重新連線。您可以照常使用 adb，並延長裝置的續航時間。\n支援 macOS、Debian、Ubuntu 和 Windows。</string>
+  <string name="idle_guard_open">開啟 ADB Idle Guard</string>
+  <string name="idle_guard_copy">複製連結</string>
+  <string name="idle_guard_copied">已複製 ADB Idle Guard 連結</string>
   <string name="auto_disable_wireless_adb">Tail ADB 就緒時自動停用無線偵錯</string>
   <string name="auto_disable_wireless_adb_explanation">為了節省電力，Tail ADB 會在監聽程序啟動或恢復時將其關閉一次。您可以隨時在「連線」分頁重新開啟；停止 Tail ADB 時不會自動將其開啟。變更此設定會重新啟動運作中的監聽程序。</string>
   <string name="root_hint">啟動隔離的 ADB 程序需要 Root 權限。開啟應用程式時會自動要求權限。</string>

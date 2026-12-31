@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">Activar depuración inalámbrica</string>
   <string name="wireless_adb_disable">Desactivar depuración inalámbrica</string>
   <string name="wireless_adb_check">Comprobar estado</string>
+  <string name="idle_guard_title">Ahorra batería cuando no uses ADB</string>
+  <string name="idle_guard_description">Dejar el PC conectado por ADB a través de la red puede agotar más rápido la batería del dispositivo Android incluso en reposo. Para ahorrar batería, instala ADB Idle Guard en el PC. Se desconecta automáticamente solo cuando no usas ADB y vuelve a conectarse al ejecutar el siguiente comando adb. Puedes seguir usando adb como siempre.\nCompatible con macOS, Debian, Ubuntu y Windows.</string>
+  <string name="idle_guard_open">Abrir ADB Idle Guard</string>
+  <string name="idle_guard_copy">Copiar enlace</string>
+  <string name="idle_guard_copied">Enlace de ADB Idle Guard copiado</string>
   <string name="auto_disable_wireless_adb">Desactivar la depuración inalámbrica automáticamente cuando Tail ADB esté listo</string>
   <string name="auto_disable_wireless_adb_explanation">Para ahorrar batería, Tail ADB la desactiva una vez cuando el servicio de escucha se inicia o se reanuda. Puedes volver a activarla en Conexión. Detener Tail ADB la deja tal como está. Cambiar este ajuste reinicia un servicio de escucha activo.</string>
   <string name="root_hint">Se requiere acceso root para iniciar el proceso ADB aislado. Se solicita automáticamente al abrir la aplicación.</string>

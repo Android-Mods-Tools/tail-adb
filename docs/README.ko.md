@@ -43,6 +43,14 @@ adb connect 100.64.0.10:5555
 
 앱 화면을 닫아도 상주 알림 없이 대기를 유지합니다. 종료하려면 **중지**를 누르세요.
 
+### PC에서 대기 중 배터리 소모 줄이기(권장)
+
+PC에서 네트워크를 통해 ADB에 계속 연결해 두면 명령을 실행하지 않을 때도 연결을 유지하기 위한 통신이 이어질 수 있습니다. 특히 Windows에서 이런 현상이 자주 발생하며, Android 기기가 절전 모드로 전환되지 않아 배터리가 빨리 닳을 수 있습니다.
+
+PC(macOS, Debian, Ubuntu, Windows)에 [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard)를 설치하면 ADB를 사용하지 않을 때만 자동으로 연결을 끊고 다음 `adb` 명령을 실행할 때 다시 연결합니다. 평소처럼 명령을 사용하면서 기기의 배터리를 절약할 수 있습니다.
+
+휴대전화에서 Tail ADB의 **연결 → 링크 복사**를 누르면 GitHub 링크를 복사해 PC로 보낼 수 있습니다.
+
 ## 호스트별 권한 및 인증
 
 Tail ADB 자체에 root를 허용하더라도 미승인 호스트에는 shell을 열지 않습니다. root 승격을 허용한 PC를 포함해 모든 ADB 세션은 Android의 `shell`(UID 2000)로 시작합니다.

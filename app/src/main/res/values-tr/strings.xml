@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">Kablosuz hata ayıklamayı etkinleştir</string>
   <string name="wireless_adb_disable">Kablosuz hata ayıklamayı devre dışı bırak</string>
   <string name="wireless_adb_check">Durumu kontrol et</string>
+  <string name="idle_guard_title">ADB boştayken pil tasarrufu yapın</string>
+  <string name="idle_guard_description">Bilgisayarınız ağ üzerinden ADB’ye bağlı kalırsa Android cihazınızın pili beklemedeyken bile daha hızlı tükenebilir. Pil tasarrufu için bilgisayarınıza ADB Idle Guard kurun. Bu araç yalnızca ADB boştayken bağlantıyı otomatik olarak keser ve bir sonraki adb komutunu çalıştırdığınızda yeniden bağlanır. Komutlarınızı her zamanki gibi kullanabilirsiniz.\nmacOS, Debian, Ubuntu ve Windows ile uyumludur.</string>
+  <string name="idle_guard_open">ADB Idle Guard’ı aç</string>
+  <string name="idle_guard_copy">Bağlantıyı kopyala</string>
+  <string name="idle_guard_copied">ADB Idle Guard bağlantısı kopyalandı</string>
   <string name="auto_disable_wireless_adb">Tail ADB hazır olduğunda kablosuz hata ayıklamayı otomatik devre dışı bırak</string>
   <string name="auto_disable_wireless_adb_explanation">Pilden tasarruf etmek için Tail ADB, dinleyici başladığında veya devam ettiğinde bunu bir kez kapatır. Bağlantı sekmesinden tekrar açabilirsiniz. Tail ADB\'yi durdurmak bunu olduğu gibi bırakır. Bu ayarı değiştirmek etkin dinleyiciyi yeniden başlatır.</string>
   <string name="root_hint">Yalıtılmış ADB sürecini başlatmak için root gereklidir. Uygulama açıldığında otomatik olarak istenir.</string>

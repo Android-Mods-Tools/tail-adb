@@ -12,6 +12,7 @@ import android.content.res.ColorStateList
 import android.database.ContentObserver
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -370,6 +371,7 @@ class MainActivity : AppCompatActivity() {
         )
         access.addView(rootToggle, LayoutParams(-1, -2))
         buildWirelessAdb()
+        buildIdleGuard()
         portLayout = TextInputLayout(this)
         portLayout!!.setHint(getString(R.string.port))
         portLayout!!.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE)
@@ -427,6 +429,37 @@ class MainActivity : AppCompatActivity() {
             startService(Intent(this, TailService::class.java).setAction(TailService.ACTION_CHECK_WIRELESS_ADB))
         }, androidx.appcompat.R.attr.borderlessButtonStyle)
         panel.addView(checkWirelessAdb, spacedAction())
+    }
+
+    private fun buildIdleGuard() {
+        val panel = group(connection!!, getString(R.string.idle_guard_title))
+        panel.addView(note(getString(R.string.idle_guard_description), 13).apply { setPadding(0, dp(12), 0, dp(4)) })
+        panel.addView(
+            button(R.string.idle_guard_open, Runnable { openIdleGuard() }).also { tonal(it) },
+            action(),
+        )
+        panel.addView(
+            button(
+                R.string.idle_guard_copy,
+                Runnable { copyIdleGuardLink() },
+                androidx.appcompat.R.attr.borderlessButtonStyle,
+            ),
+            spacedAction(),
+        )
+    }
+
+    private fun openIdleGuard() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(IDLE_GUARD_URL)))
+        } catch (_: ActivityNotFoundException) {
+            copyIdleGuardLink()
+        }
+    }
+
+    private fun copyIdleGuardLink() {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("ADB Idle Guard", IDLE_GUARD_URL))
+        Toast.makeText(this, R.string.idle_guard_copied, Toast.LENGTH_SHORT).show()
     }
 
     private fun copyableEndpoint(companion: Boolean): String? =
@@ -1297,6 +1330,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val IDLE_GUARD_URL = "https://github.com/Android-Mods-Tools/adb-idle-guard"
         private const val ROOT_RETRY_DELAY_MS = 5_000L
         private var rootCheckInFlight = false
         private var nextRootCheckAt = 0L

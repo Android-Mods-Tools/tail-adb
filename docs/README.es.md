@@ -43,6 +43,14 @@ Las conexiones desde hosts no autorizados se cierran al instante. Si no hay otro
 
 El oyente sigue activo sin notificación persistente al cerrar la interfaz. Pulsa **Detener** para apagarlo.
 
+### Ahorra batería cuando no uses ADB (recomendado)
+
+Si dejas el PC conectado por ADB a través de la red, puede seguir enviando datos para mantener la conexión aunque no ejecutes ningún comando. Esto ocurre sobre todo en Windows y puede impedir que el dispositivo Android entre en reposo, lo que aumenta el consumo de batería.
+
+Instala [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) en tu PC con macOS, Debian, Ubuntu o Windows. Se desconecta automáticamente solo cuando no usas ADB y vuelve a conectarse al ejecutar el siguiente comando `adb`. Así ahorras batería sin cambiar los comandos que usas habitualmente.
+
+En el teléfono, toca **Conexión → Copiar enlace** en Tail ADB para copiar el enlace de GitHub y enviarlo al PC.
+
 ## Permisos por host y autenticación
 
 Conceder root a Tail ADB no otorga acceso shell a hosts no autorizados. Toda sesión ADB comienza como el usuario `shell` de Android (UID 2000), incluso en PCs con elevación a root aprobada:

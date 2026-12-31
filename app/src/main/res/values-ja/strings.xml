@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">ワイヤレスデバッグを有効化</string>
   <string name="wireless_adb_disable">ワイヤレスデバッグを無効化</string>
   <string name="wireless_adb_check">状態を確認</string>
+  <string name="idle_guard_title">PC 側で待機中の電池消費を抑える</string>
+  <string name="idle_guard_description">PC からネットワーク経由で ADB に接続したままだと、待機中も端末の電池が減りやすくなります。PC に ADB Idle Guard を入れると、操作していない間だけ自動で切断し、次の adb コマンドで自動的に再接続します。普段どおりに adb を使いながら電池持ちを改善できます。\nmacOS / Debian / Ubuntu / Windows に対応</string>
+  <string name="idle_guard_open">ADB Idle Guard を開く</string>
+  <string name="idle_guard_copy">リンクをコピー</string>
+  <string name="idle_guard_copied">ADB Idle Guard のリンクをコピーしました</string>
   <string name="auto_disable_wireless_adb">TailADB 利用可能時にワイヤレスデバッグを自動無効化</string>
   <string name="auto_disable_wireless_adb_explanation">電池消費を抑えるため、待受の開始時と再開時に一度だけオフにします。「接続」から再度オンにでき、待受の停止時には自動でオンにしません。動作中にこの設定を変えると待受が再起動します。</string>
   <string name="root_hint">独立したADBプロセスの開始にrootが必要です。アプリを開いた際に自動で権限を要求します。</string>

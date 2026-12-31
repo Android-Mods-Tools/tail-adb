@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">Enable wireless debugging</string>
   <string name="wireless_adb_disable">Disable wireless debugging</string>
   <string name="wireless_adb_check">Check status</string>
+  <string name="idle_guard_title">Save battery when ADB is idle</string>
+  <string name="idle_guard_description">Leaving your PC connected to your Android device over network ADB can drain its battery even when idle. Install ADB Idle Guard on your PC and use adb as usual. To save battery, it automatically disconnects only when ADB is idle and reconnects on your next command.\nWorks on macOS, Debian, Ubuntu, and Windows.</string>
+  <string name="idle_guard_open">Open ADB Idle Guard</string>
+  <string name="idle_guard_copy">Copy link</string>
+  <string name="idle_guard_copied">ADB Idle Guard link copied</string>
   <string name="auto_disable_wireless_adb">Automatically disable wireless debugging when Tail ADB is ready</string>
   <string name="auto_disable_wireless_adb_explanation">To save battery, Tail ADB turns it off once when the listener starts or resumes. You can turn it back on under Connection. Stopping Tail ADB leaves it as is. Changing this setting restarts an active listener.</string>
   <string name="root_hint">Root is required to start the isolated ADB process. It is requested automatically when the app opens.</string>

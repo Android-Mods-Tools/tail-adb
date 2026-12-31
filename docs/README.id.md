@@ -43,6 +43,14 @@ Koneksi dari host yang belum disetujui langsung diputus. Bila tidak ada host lai
 
 Listener tetap berjalan tanpa notifikasi menetap saat antarmuka aplikasi ditutup. Ketuk **Hentikan** untuk mematikannya.
 
+### Hemat baterai saat ADB tidak digunakan (disarankan)
+
+Jika PC terus terhubung ke ADB melalui jaringan, PC bisa tetap mengirim data untuk mempertahankan koneksi meski Anda tidak menjalankan perintah apa pun. Hal ini terutama terjadi di Windows dan dapat membuat perangkat Android sulit masuk ke mode tidur sehingga baterai lebih cepat habis.
+
+Instal [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) di PC yang menjalankan macOS, Debian, Ubuntu, atau Windows. Alat ini otomatis memutus koneksi hanya saat ADB tidak digunakan dan menyambungkannya kembali saat Anda menjalankan perintah `adb` berikutnya. Anda bisa menghemat baterai tanpa mengubah perintah yang biasa digunakan.
+
+Di ponsel, ketuk **Koneksi → Salin tautan** di Tail ADB untuk menyalin tautan GitHub, lalu kirimkan ke PC.
+
 ## Izin per host dan autentikasi
 
 Memberikan akses root ke Tail ADB tidak otomatis membuka shell bagi host tak disetujui. Setiap sesi ADB dimulai sebagai pengguna `shell` Android (UID 2000), bahkan untuk PC yang diizinkan eskalasi root:

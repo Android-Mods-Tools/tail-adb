@@ -43,6 +43,14 @@ adb connect 100.64.0.10:5555
 
 关闭应用界面后监听仍会在后台持续运行，且不显示常驻通知。需要结束时请点击 **停止**。
 
+### 在电脑上减少设备的待机耗电（推荐）
+
+如果电脑一直通过网络连接 ADB，即使没有执行命令，电脑也可能持续发送数据以维持连接，尤其是在 Windows 上。这可能会使 Android 设备难以进入休眠状态，导致耗电加快。
+
+在电脑（macOS、Debian、Ubuntu 或 Windows）上安装 [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) 后，它只会在 ADB 空闲时自动断开连接，下次执行 `adb` 命令时会自动重连。您可以照常使用原来的命令，同时延长设备的续航时间。
+
+在手机上打开 Tail ADB，点击 **连接 → 复制链接**，即可复制 GitHub 链接并将其发送到电脑。
+
 ## 按主机划分的权限与认证
 
 即使授予 Tail ADB root 权限，未授权来源也无法打开 shell。所有 ADB 会话（包括已授权 root 提权的 PC）均以 Android 的 `shell`（UID 2000）身份启动：

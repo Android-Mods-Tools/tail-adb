@@ -43,6 +43,14 @@ Conexões de hosts não aprovados são encerradas imediatamente. Sem outros host
 
 O listener continua ativo sem notificação persistente quando você fecha a interface do app. Toque em **Parar** para encerrar.
 
+### Economize bateria quando o ADB estiver inativo (recomendado)
+
+Se você deixar o PC conectado ao ADB pela rede, ele poderá continuar enviando dados para manter a conexão mesmo quando você não estiver executando comandos. Isso ocorre principalmente no Windows e pode impedir que o dispositivo Android entre em repouso, aumentando o consumo de bateria.
+
+Instale o [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) no PC com macOS, Debian, Ubuntu ou Windows. Ele só encerra a conexão quando o ADB fica inativo e a restabelece automaticamente no próximo comando `adb`. Assim, você economiza bateria sem mudar os comandos que já usa.
+
+No celular, toque em **Conexão → Copiar link** no Tail ADB para copiar o link do GitHub e enviá-lo ao PC.
+
 ## Permissões por host e autenticação
 
 Conceder root ao Tail ADB não dá acesso shell a hosts não aprovados. Toda sessão ADB começa como usuário `shell` (UID 2000), mesmo em PCs autorizados para elevação root:

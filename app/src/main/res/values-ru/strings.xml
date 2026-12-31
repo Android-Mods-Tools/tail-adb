@@ -50,6 +50,11 @@
   <string name="wireless_adb_enable">Включить беспроводную отладку</string>
   <string name="wireless_adb_disable">Отключить беспроводную отладку</string>
   <string name="wireless_adb_check">Проверить состояние</string>
+  <string name="idle_guard_title">Экономия заряда при простое ADB</string>
+  <string name="idle_guard_description">Если оставить ПК подключённым к устройству Android по сети через ADB, батарея может разряжаться быстрее даже в режиме ожидания. Чтобы сэкономить заряд, установите ADB Idle Guard на ПК. Программа автоматически отключается только при простое ADB и восстанавливает соединение при следующей команде adb. Пользуйтесь adb как обычно.\nПоддерживаются macOS, Debian, Ubuntu и Windows.</string>
+  <string name="idle_guard_open">Открыть ADB Idle Guard</string>
+  <string name="idle_guard_copy">Копировать ссылку</string>
+  <string name="idle_guard_copied">Ссылка на ADB Idle Guard скопирована</string>
   <string name="auto_disable_wireless_adb">Автоматически отключать беспроводную отладку при готовности Tail ADB</string>
   <string name="auto_disable_wireless_adb_explanation">Для экономии заряда Tail ADB отключает её один раз при запуске или возобновлении слушателя. Её можно снова включить на вкладке «Подключение». Остановка Tail ADB оставляет её без изменений. Изменение этого параметра перезапускает активный слушатель.</string>
   <string name="root_hint">Root-доступ необходим для запуска изолированного процесса ADB. Запрашивается автоматически при открытии приложения.</string>

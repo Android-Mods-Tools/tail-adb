@@ -43,6 +43,14 @@ Onaylanmamış ana bilgisayarlardan gelen bağlantılar anında kapatılır. Ba�
 
 Uygulama arayüzünü kapattığınızda kalıcı bildirim göstermeden dinlemeye devam eder. Kapatmak için **Durdur** seçeneğine dokunun.
 
+### ADB boştayken pil tasarrufu yapın (önerilir)
+
+Bilgisayarınız ağ üzerinden ADB'ye bağlı kalırsa komut çalıştırmadığınız zamanlarda bile bağlantıyı sürdürmek için veri göndermeye devam edebilir. Özellikle Windows'ta görülen bu durum, Android cihazınızın uyku moduna geçmesini engelleyerek pilin daha hızlı tükenmesine neden olabilir.
+
+macOS, Debian, Ubuntu veya Windows kullanan bilgisayarınıza [ADB Idle Guard](https://github.com/Android-Mods-Tools/adb-idle-guard) kurun. Bu araç yalnızca ADB boştayken bağlantıyı otomatik olarak keser ve bir sonraki `adb` komutunu çalıştırdığınızda yeniden bağlanır. Böylece alıştığınız komutları değiştirmeden pil tasarrufu yapabilirsiniz.
+
+Telefonunuzda Tail ADB'yi açıp **Bağlantı → Bağlantıyı kopyala** seçeneğine dokunun. Ardından kopyaladığınız GitHub bağlantısını bilgisayarınıza gönderebilirsiniz.
+
 ## Ana bilgisayar izinleri ve kimlik doğrulama
 
 Tail ADB'nin kendisine root verilmesi onaylanmamış ana bilgisayarlara shell açmaz. Root yükseltme izni olan PC'ler dahil tüm ADB oturumları Android'in `shell` kullanıcısı (UID 2000) ile başlar:
